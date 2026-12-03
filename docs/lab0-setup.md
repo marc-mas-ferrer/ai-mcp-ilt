@@ -75,7 +75,7 @@ The setup script automatically creates a guided `.env` file in the repository ro
 
 ### 1.3 Confirm the setup completed
 
-When setup finishes, the terminal displays a green **SETUP COMPLETED SUCCESSFULLY** banner followed by the next step, and `.env` opens in the editor. If you see a red **SETUP FAILED** message instead, run `bash .devcontainer/setup.sh` again.
+When setup finishes, the terminal displays a green **SETUP COMPLETED SUCCESSFULLY** banner followed by the next step, and `.env` opens in the editor. If you see a red **SETUP FAILED** message instead, run `bash .devcontainer/setup.sh` again. If it fails a second time, do not continue: your Codespace cannot reliably reach the Python package index. Create a new Codespace from the [Codespace creation page](https://codespaces.new/marc-mas-ferrer/ai-mcp-ilt). If the new one fails too, choose a different **Region** when you create the next one.
 
 If no terminal is visible, open one with **Terminal → New Terminal**. It shows the same result.
 

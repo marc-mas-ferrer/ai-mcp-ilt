@@ -326,6 +326,21 @@ If pip reports conflicting OpenTelemetry versions, the pinned packages in `requi
 </details>
 
 <details markdown="1">
+<summary>pip install fails with network errors</summary>
+
+Errors such as `Read timed out`, `SSLError`, `No matching distribution found for fastapi` or `Failed to build 'cuid'` mean that your Codespace cannot reliably reach the Python package index. Nothing is wrong with `requirements.txt`. The package named in the error is simply where the download failed.
+
+Run the install once more:
+
+```bash
+python -m pip install -r app/requirements.txt
+```
+
+If it fails again, the Codespace's network connection is the problem, and retrying will not help. Create a new Codespace from the [Codespace creation page](https://codespaces.new/marc-mas-ferrer/ai-mcp-ilt). If the new one fails too, choose a different **Region** when you create the next one. In the new Codespace, repeat Lab 0 from Step 2 with the same Workshop ID, then redo the Lab 1 steps you had completed.
+
+</details>
+
+<details markdown="1">
 <summary>Dynatrace configuration not found</summary>
 
 Open `.env` and confirm that both fields contain values:
