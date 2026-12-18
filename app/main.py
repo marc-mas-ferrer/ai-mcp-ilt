@@ -166,11 +166,24 @@ if LLM_CHAT_MODEL not in LLM_AVAILABLE_MODELS:
 
 
 
+class _DropInvalidHttpRequestWarnings(logging.Filter):
+    """
+    Hide uvicorn's "Invalid HTTP request received." warnings. In a Codespace,
+    non-HTTP connections to the forwarded port (such as port probes) produce
+    one per connection, which would bury the warnings that matter.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "Invalid HTTP request received" not in record.getMessage()
+
+
 # Lifespan event handler (replaces deprecated @app.on_event)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage application startup and shutdown."""
     # Startup
+    # uvicorn configures its loggers before startup, so add the filter here
+    logging.getLogger("uvicorn.error").addFilter(_DropInvalidHttpRequestWarnings())
     logger.info("AI Chat Service starting", extra={
         "attendee_id": ATTENDEE_ID,
         "service_name": f"ai-chat-service-{ATTENDEE_ID}"
