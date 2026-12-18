@@ -54,7 +54,7 @@
     <g transform="translate(0, 0)">
       <circle cx="15" cy="15" r="15" fill="#2AB06F"/>
       <text x="15" y="20" fill="white" font-family="Arial, sans-serif" font-size="16" text-anchor="middle">✓</text>
-      <text x="45" y="22" fill="rgba(255,255,255,0.9)" font-family="Arial, sans-serif" font-size="18">OpenLLMetry Instrumentation</text>
+      <text x="45" y="22" fill="rgba(255,255,255,0.9)" font-family="Arial, sans-serif" font-size="18">OpenInference Instrumentation</text>
     </g>
     <g transform="translate(350, 0)">
       <circle cx="15" cy="15" r="15" fill="#2AB06F"/>

@@ -69,4 +69,4 @@ The packages are opentelemetry-sdk and opentelemetry-exporter-otlp-proto-http. T
 
 ## OpenTelemetry in this workshop app
 
-The app already exports logs with the OTLP log exporter and creates HTTP spans with the FastAPI instrumentation, so some data reaches Dynatrace before Lab 1. In Lab 1 you add OpenLLMetry, which builds on OpenTelemetry to add the AI-specific spans: the RAG workflow, retrieval and LLM calls.
+The app already exports logs with the OTLP log exporter, so logs reach Dynatrace before Lab 1. FastAPI is instrumented too, but its HTTP spans are only exported once a tracer provider exists. In Lab 1 you add that tracer provider together with OpenInference, which builds on OpenTelemetry to add the AI-specific spans: the RAG pipeline, retrieval and LLM calls.

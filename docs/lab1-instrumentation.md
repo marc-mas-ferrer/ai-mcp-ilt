@@ -4,11 +4,11 @@ title: Lab 1 - AI Instrumentation
 nav_order: 3
 ---
 
-# Lab 1: Instrumenting an AI Application with OpenLLMetry
+# Lab 1: Instrumenting an AI Application with OpenInference
 
 **Duration:** ~15 minutes
 
-In this lab, you will add OpenLLMetry instrumentation to the sample RAG application and send its AI traces to Dynatrace.
+In this lab, you will add OpenInference instrumentation to the sample RAG application and send its AI traces to Dynatrace.
 
 The application already sends logs to Dynatrace. This is configured in the repository. What is missing is the AI telemetry: prompts, completions, token usage, and the structure of the RAG pipeline. That is what you add here.
 
@@ -16,35 +16,39 @@ The application already sends logs to Dynatrace. This is configured in the repos
 
 By the end of this lab, you will be able to:
 
-- Explain how OpenLLMetry extends OpenTelemetry for AI applications
-- Add Traceloop instrumentation to a Python application
+- Explain how OpenInference extends OpenTelemetry for AI applications
+- Add OpenInference instrumentation to a Python application
 - Configure OTLP trace export to Dynatrace
 - Generate traces from RAG and direct LLM requests
 - Verify that the application is exporting telemetry successfully
 
+> **Seen an earlier version of this workshop?** It used OpenLLMetry (the Traceloop SDK). Dynatrace ends support for OpenLLMetry on January 31, 2027 and recommends OpenInference instead. See the [end-of-support notice](https://docs.dynatrace.com/latest/news/end-of-life-announcements#openllmetry).
+
 ---
 
-## Step 1: Enable the OpenLLMetry Dependency
+## Step 1: Enable the OpenInference Dependencies
 
 ### 1.1 Edit requirements.txt
 
 In the VS Code Explorer, open `app/requirements.txt` and find this section:
 
 ```text
-# OpenLLMetry instrumentation
-# Attendees uncomment this dependency during Lab 1
-# traceloop-sdk==0.50.1
+# OpenInference instrumentation
+# Attendees uncomment these two dependencies during Lab 1
+# openinference-instrumentation==0.1.86
+# openinference-instrumentation-langchain==0.1.93
 ```
 
-Remove the `#` from the `traceloop-sdk` line only:
+Remove the `#` from the two `openinference` lines only:
 
 ```text
-traceloop-sdk==0.50.1
+openinference-instrumentation==0.1.86
+openinference-instrumentation-langchain==0.1.93
 ```
 
 Save the file.
 
-> **Leave the other packages alone.** The OpenTelemetry packages above this section are already enabled, because they power the log export that is running today. Do not comment them out, change their versions, or add extra OpenTelemetry packages. Use the version already written in the file.
+> **Leave the other packages alone.** The OpenTelemetry packages above this section are already enabled, because they power the log export that is running today. Do not comment them out, change their versions, or add extra OpenTelemetry packages. Use the versions already written in the file.
 
 ### 1.2 Install the dependencies
 
@@ -54,20 +58,20 @@ From the repository root, run:
 pip install -r app/requirements.txt
 ```
 
-This installs Traceloop while keeping the rest of the application dependencies consistent.
+This installs OpenInference while keeping the rest of the application dependencies consistent.
 
 ### 1.3 Verify the installation
 
 Run:
 
 ```bash
-python -c "from traceloop.sdk import Traceloop; print('Traceloop is installed')"
+python -c "from openinference.instrumentation.langchain import LangChainInstrumentor; print('OpenInference is installed')"
 ```
 
 Expected result:
 
 ```text
-Traceloop is installed
+OpenInference is installed
 ```
 
 ---
@@ -84,15 +88,15 @@ Near the top of the file, find:
 
 ```python
 # ╔══════════════════════════════════════════════════════════════════════════╗
-# ║  LAB 1: INSTRUMENTATION SECTION                                          ║
-# ║                                                                          ║
-# ║  TODO: Add Dynatrace OpenLLMetry instrumentation here                    ║
-# ║  Follow the instructions in the workshop guide to add the                ║
-# ║  Traceloop initialization code below this comment block.                 ║
-# ║                                                                          ║
+# ║  🔬 LAB 1: INSTRUMENTATION SECTION                                        ║
+# ║                                                                           ║
+# ║  TODO: Add OpenInference instrumentation for Dynatrace here               ║
+# ║  Follow the instructions in the workshop guide to add the                 ║
+# ║  OpenInference initialization code below this comment block.              ║
+# ║                                                                           ║
 # ╚══════════════════════════════════════════════════════════════════════════╝
 
-# --> ADD YOUR INSTRUMENTATION CODE HERE <--
+# ---> ADD YOUR INSTRUMENTATION CODE HERE <---
 ```
 
 ### 2.3 Replace the marker
@@ -100,35 +104,52 @@ Near the top of the file, find:
 Replace only this line:
 
 ```python
-# --> ADD YOUR INSTRUMENTATION CODE HERE <--
+# ---> ADD YOUR INSTRUMENTATION CODE HERE <---
 ```
 
 with:
 
 ```python
-from traceloop.sdk import Traceloop
+from openinference.instrumentation import TraceConfig, TracerProvider
+from openinference.instrumentation.langchain import LangChainInstrumentor
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 # Read the Dynatrace configuration loaded from .env
 ATTENDEE_ID = os.getenv("ATTENDEE_ID", "workshop-attendee")
 DT_ENDPOINT = os.getenv("DT_ENDPOINT")
 DT_API_TOKEN = os.getenv("DT_API_TOKEN")
 
-# Use Delta temporality for exported OpenTelemetry metrics
-os.environ["OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE"] = "delta"
-
-# Initialise OpenLLMetry only when the required Dynatrace values are present
+# Initialise OpenInference only when the required Dynatrace values are present
 if DT_ENDPOINT and DT_API_TOKEN:
-    headers = {
-        "Authorization": f"Api-Token {DT_API_TOKEN}"
-    }
-    Traceloop.init(
-        app_name=f"ai-chat-service-{ATTENDEE_ID}",
-        api_endpoint=DT_ENDPOINT,
-        headers=headers
+    # Record the gen_ai.* attributes that Dynatrace AI Observability reads
+    trace_config = TraceConfig(enable_genai_semconv=True)
+
+    # The service name identifies your application in Dynatrace
+    tracer_provider = TracerProvider(
+        resource=Resource.create({"service.name": f"ai-chat-service-{ATTENDEE_ID}"}),
+        config=trace_config,
     )
-    print("Traceloop initialised")
+
+    # Send the spans to Dynatrace over OTLP
+    span_exporter = OTLPSpanExporter(
+        endpoint=f"{DT_ENDPOINT}/v1/traces",
+        headers={"Authorization": f"Api-Token {DT_API_TOKEN}"},
+    )
+    tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
+    trace.set_tracer_provider(tracer_provider)
+
+    # Create a span for every LangChain model call
+    LangChainInstrumentor().instrument(
+        tracer_provider=tracer_provider,
+        config=trace_config,
+    )
+
+    print("OpenInference initialised")
     print(f"   Service: ai-chat-service-{ATTENDEE_ID}")
-    print(f"   Endpoint: {DT_ENDPOINT}")
+    print(f"   Endpoint: {DT_ENDPOINT}/v1/traces")
 else:
     print("Dynatrace configuration not found")
     print("   Check DT_ENDPOINT and DT_API_TOKEN in .env")
@@ -142,7 +163,7 @@ Save `app/main.py`.
 
 ## Step 3: Understand What You Added
 
-Three things in that code are worth understanding before you continue.
+Four things in that code are worth understanding before you continue.
 
 **The service name makes your telemetry findable.** `ATTENDEE_ID` comes from the `.env` file you configured in Lab 0, and it is used to build the service name:
 
@@ -160,7 +181,9 @@ Authorization: Api-Token dt0c01...
 
 Do not change this to `Bearer`. The MCP platform token you will use in Lab 3 is a different credential with a different scheme, and swapping them is a common cause of a 401.
 
-**Metric temporality is set before initialisation.** The `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` line configures how exported metrics are reported, and it has to be set before `Traceloop.init()` runs.
+**`enable_genai_semconv=True` makes the spans readable for Dynatrace.** OpenInference has its own attribute names, such as `llm.model_name`. Dynatrace AI Observability reads the OpenTelemetry `gen_ai.*` names instead, such as `gen_ai.request.model`. This option writes the `gen_ai.*` attributes next to the OpenInference ones. Without it, spans still arrive, but the token and cost queries in Lab 2 find nothing.
+
+**The tracer provider also switches on the pipeline spans.** The RAG functions in `app/main.py` already have `@chain_step` and `@retriever_step` decorators, which do nothing until an OpenInference tracer provider exists. Your code provides one, so each pipeline step now becomes a span, and so does each HTTP request. This is why the code has to run before the rest of the file.
 
 ---
 
@@ -187,9 +210,9 @@ python app/main.py
 The new line to look for is:
 
 ```text
-Traceloop initialised
+OpenInference initialised
    Service: ai-chat-service-{YOUR_ATTENDEE_ID}
-   Endpoint: https://YOUR_ENV.live.dynatrace.com/api/v2/otlp
+   Endpoint: https://YOUR_ENV.live.dynatrace.com/api/v2/otlp/v1/traces
 ```
 
 You should also still see the lines that were there in Lab 0, including the logging and FastAPI instrumentation messages, `RAG initialized successfully` and `Uvicorn running on http://0.0.0.0:8000`.
@@ -218,7 +241,7 @@ Make sure **Use Knowledge Base (RAG)** is enabled, and send these questions (the
 How does this chatbot work?
 How do I find my traces in Dynatrace?
 Explain Grail and DQL
-How do I add OpenLLMetry to this app?
+How do I add OpenInference to this app?
 ```
 
 Each answer should show a green **Grounded in N workshop sources** label.
@@ -229,7 +252,7 @@ Disable **Use Knowledge Base (RAG)** and send two of the same questions again:
 
 ```text
 Explain Grail and DQL
-How do I add OpenLLMetry to this app?
+How do I add OpenInference to this app?
 ```
 
 These answers show an amber **General model knowledge** label. Compare them with the RAG answers in the next step.
@@ -258,9 +281,9 @@ Ask the same question with RAG on and off, then compare:
 | Your own app | Ends with an **In this workshop** section naming `ai-chat-service-{YOUR_ATTENDEE_ID}` | Cannot know your service name |
 | Code | Uses the endpoint, headers and packages from this workshop | May import packages that do not exist |
 
-The two questions you just asked in both modes, **Explain Grail and DQL** and **How do I add OpenLLMetry to this app?**, show the clearest difference. Answers vary between runs, so ask a question twice if the first answer is unclear.
+The two questions you just asked in both modes, **Explain Grail and DQL** and **How do I add OpenInference to this app?**, show the clearest difference. Answers vary between runs, so ask a question twice if the first answer is unclear.
 
-> **You will not see an embedding-model span.** Retrieval vectors are generated in-process by a local hashing function, so there is no call to a hosted embedding service and no embedding token cost. You will still see the `retrieve_documents` task and the ChromaDB query around it.
+> **You will not see an embedding-model span.** Retrieval vectors are generated in-process by a local hashing function, so there is no call to a hosted embedding service and no embedding token cost. You will still see a `retrieve_documents` span, which records the question and the sections that ChromaDB returned.
 
 > **Tip:** Automatic span names and attributes can vary between instrumentation versions. In Lab 2, identify spans by their position and purpose rather than by one exact name.
 
@@ -283,10 +306,10 @@ If no export errors appear, continue to the checkpoint.
 Work through these before moving on. If every item is true, you are ready for Lab 2.
 {: .checkpoint-intro }
 
-- `traceloop-sdk==0.50.1` is enabled in `app/requirements.txt`, and the OpenTelemetry packages were left untouched
+- Both `openinference` packages are enabled in `app/requirements.txt`, and the OpenTelemetry packages were left untouched
 - `pip install -r app/requirements.txt` completed successfully
 - The instrumentation code is in `app/main.py` and `python -m py_compile app/main.py` reports no errors
-- The application prints `Traceloop initialised` with your attendee ID in the service name
+- The application prints `OpenInference initialised` with your attendee ID in the service name
 - You generated at least three RAG requests and one request with RAG disabled
 - No repeated OTLP export errors appear in the terminal
 
@@ -302,18 +325,19 @@ Work through these before moving on. If every item is true, you are ready for La
 ## Troubleshooting
 
 <details markdown="1">
-<summary>ModuleNotFoundError: No module named 'traceloop'</summary>
+<summary>ModuleNotFoundError: No module named 'openinference'</summary>
 
-Confirm that the package is enabled in `app/requirements.txt`:
+Confirm that both packages are enabled in `app/requirements.txt`:
 
 ```text
-traceloop-sdk==0.50.1
+openinference-instrumentation==0.1.86
+openinference-instrumentation-langchain==0.1.93
 ```
 
 Then run `pip install -r app/requirements.txt` and verify with:
 
 ```bash
-python -c "from traceloop.sdk import Traceloop; print('Traceloop is installed')"
+python -c "from openinference.instrumentation.langchain import LangChainInstrumentor; print('OpenInference is installed')"
 ```
 
 </details>
@@ -321,14 +345,14 @@ python -c "from traceloop.sdk import Traceloop; print('Traceloop is installed')"
 <details markdown="1">
 <summary>Dependency conflicts after installing</summary>
 
-If pip reports conflicting OpenTelemetry versions, the pinned packages in `requirements.txt` were probably edited or duplicated. Restore the file so that only the `traceloop-sdk` line was uncommented, then reinstall.
+If pip reports conflicting OpenTelemetry versions, the pinned packages in `requirements.txt` were probably edited or duplicated. Restore the file so that only the two `openinference` lines were uncommented, then reinstall.
 
 </details>
 
 <details markdown="1">
 <summary>pip install fails with network errors</summary>
 
-Errors such as `Read timed out`, `SSLError`, `No matching distribution found for fastapi` or `Failed to build 'cuid'` mean that your Codespace cannot reliably reach the Python package index. Nothing is wrong with `requirements.txt`. The package named in the error is simply where the download failed.
+Errors such as `Read timed out`, `SSLError` or `No matching distribution found for fastapi` mean that your Codespace cannot reliably reach the Python package index. Nothing is wrong with `requirements.txt`. The package named in the error is simply where the download failed.
 
 Run the install once more:
 
@@ -377,7 +401,12 @@ The token may be valid but missing the required ingestion permission. Ask the in
 <details markdown="1">
 <summary>404 Not Found</summary>
 
-Confirm that `DT_ENDPOINT` ends with `/api/v2/otlp`. Do not add `/v1/traces` manually, because the exporter builds the signal-specific path itself.
+Two parts of the address have to be right:
+
+- `DT_ENDPOINT` in `.env` ends with `/api/v2/otlp` and nothing after it
+- The exporter in `app/main.py` adds the trace path: `endpoint=f"{DT_ENDPOINT}/v1/traces"`
+
+The startup output shows the result. It should end with `/api/v2/otlp/v1/traces`.
 
 </details>
 
@@ -397,7 +426,7 @@ Run `python -m py_compile app/main.py` and check that:
 <summary>The application works but no traces appear</summary>
 
 - Generate several new chat requests.
-- Confirm that Traceloop initialised successfully.
+- Confirm that the application printed `OpenInference initialised`.
 - Check the terminal for exporter errors.
 - Confirm that the service name contains the correct attendee ID.
 - Expand the time range in Dynatrace and refresh.
@@ -409,14 +438,14 @@ Run `python -m py_compile app/main.py` and check that:
 
 This is expected. The workshop generates retrieval vectors locally, using a deterministic hashing function rather than a trained embedding model, so nothing is sent to a hosted embedding endpoint.
 
-Look instead for the `retrieve_documents` task, the ChromaDB query span, and the two chat-model calls.
+Look instead for the `retrieve_documents` span and the two chat-model calls.
 
 </details>
 
 <details markdown="1">
 <summary>More traces appear than expected</summary>
 
-FastAPI instrumentation, LangChain instrumentation and the Traceloop decorators can each create spans at different levels. In Lab 2, use the parent-child structure to distinguish HTTP spans, workflow spans, task spans, vector-store spans and LLM spans.
+FastAPI instrumentation, LangChain instrumentation and the pipeline decorators each create spans at different levels. In Lab 2, use the parent-child structure to distinguish HTTP spans, chain spans, the retriever span and LLM spans.
 
 </details>
 

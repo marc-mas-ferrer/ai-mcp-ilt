@@ -1,8 +1,8 @@
 # Dynatrace AI Observability & MCP Workshop
 
-A hands-on workshop for learning AI/LLM observability with Dynatrace, OpenTelemetry, OpenLLMetry and the Model Context Protocol (MCP).
+A hands-on workshop for learning AI/LLM observability with Dynatrace, OpenTelemetry, OpenInference and the Model Context Protocol (MCP).
 
-Attendees run a small RAG chat service in a GitHub Codespace, instrument it with OpenLLMetry, analyse the resulting traces and logs in Dynatrace, investigate the service from the IDE with Dynatrace MCP, and automate a token-usage check with a Dynatrace Workflow.
+Attendees run a small RAG chat service in a GitHub Codespace, instrument it with OpenInference, analyse the resulting traces and logs in Dynatrace, investigate the service from the IDE with Dynatrace MCP, and automate a token-usage check with a Dynatrace Workflow.
 
 ---
 
@@ -26,7 +26,7 @@ Attendees run a small RAG chat service in a GitHub Codespace, instrument it with
 
 ### What you will learn
 
-- Instrument a Python AI application with OpenLLMetry (Traceloop)
+- Instrument a Python AI application with OpenInference
 - Send traces and logs to Dynatrace over OTLP
 - Analyse LLM calls, token usage, RAG stages and errors in Dynatrace
 - Query your own telemetry from VS Code using Dynatrace MCP
@@ -39,7 +39,7 @@ Attendees run a small RAG chat service in a GitHub Codespace, instrument it with
 | Lab | Focus |
 |---|---|
 | [Lab 0 - Setup](https://marc-mas-ferrer.github.io/ai-mcp-ilt/lab0-setup.html) | Launch the Codespace, fill in `.env`, run the configuration script |
-| [Lab 1 - Instrumentation](https://marc-mas-ferrer.github.io/ai-mcp-ilt/lab1-instrumentation.html) | Enable the Traceloop dependency and initialise OpenLLMetry |
+| [Lab 1 - Instrumentation](https://marc-mas-ferrer.github.io/ai-mcp-ilt/lab1-instrumentation.html) | Enable the OpenInference dependencies and initialise tracing |
 | [Lab 2 - Explore traces](https://marc-mas-ferrer.github.io/ai-mcp-ilt/lab2-explore-traces.html) | Analyse spans, prompts, token usage and cost in Dynatrace |
 | [Lab 3 - Dynatrace MCP](https://marc-mas-ferrer.github.io/ai-mcp-ilt/lab3-dynatrace-mcp.html) | Investigate the service from GitHub Copilot in VS Code |
 | [Lab 4 - Automation](https://marc-mas-ferrer.github.io/ai-mcp-ilt/lab4-automation.html) | Build a workflow that evaluates token usage and notifies |
@@ -60,8 +60,8 @@ GitHub Codespace
   ├── Local deterministic vectoriser (no model download, no network call)
   ├── In-memory ChromaDB collection
   ├── OpenTelemetry logging  ──────────► Dynatrace (OTLP /v1/logs)
-  ├── FastAPI OTel instrumentation ────► Dynatrace
-  └── OpenLLMetry / Traceloop (added in Lab 1) ──► Dynatrace
+  ├── FastAPI OTel instrumentation (exports once Lab 1 adds a tracer provider)
+  └── OpenInference (added in Lab 1) ──► Dynatrace (OTLP /v1/traces)
   │
   └── Chat completions ───────────────► LiteLLM gateway ──► Amazon Bedrock
                                          (Nova Micro, Nova Lite, Claude Haiku 5.5)
@@ -77,11 +77,11 @@ A small Retrieval Augmented Generation service built with FastAPI, LangChain and
 
 ### Retrieval
 
-- The knowledge base is a set of markdown files in `app/knowledge/`, one per topic (Dynatrace platform, OpenTelemetry, OpenLLMetry, AI observability, Grail and DQL, Dynatrace MCP, and this workshop app). Each file starts with a front-matter header (`title`, `topic`, `keywords`) and is divided into `##` sections.
+- The knowledge base is a set of markdown files in `app/knowledge/`, one per topic (Dynatrace platform, OpenTelemetry, OpenInference, AI observability, Grail and DQL, Dynatrace MCP, and this workshop app). Each file starts with a front-matter header (`title`, `topic`, `keywords`) and is divided into `##` sections.
 - Each section is indexed as one chunk, prefixed with its title and section name. A section is only split further if it exceeds 1,500 characters, so a block of related facts is never cut in half.
 - Vectors are produced by `LocalHashingEmbeddings`, a deterministic 384-dimension feature-hashing embedder. It combines word features, adjacent-word bigrams and character n-grams, hashes them with SHA-256 and applies L2 normalisation. Common question words are ignored, and identifiers such as `EMB_NULL_VECTOR` are also indexed by their parts.
 - Chunks are stored in an in-memory Chroma collection named `workshop_{ATTENDEE_ID}`.
-- Retrieval finds the best-matching section, then returns the whole topic it belongs to, plus up to two closely related sections from other topics. If the question names a topic by one of its front-matter `keywords` (for example "openllmetry" or "mcp"), that topic is used.
+- Retrieval finds the best-matching section, then returns the whole topic it belongs to, plus up to two closely related sections from other topics. If the question names a topic by one of its front-matter `keywords` (for example "openinference" or "mcp"), that topic is used.
 - A short "Your workshop environment" block (the attendee's service name, the chat model and a DQL query for their own traces) is added to every context.
 
 The local vectoriser is intentionally simple and dependency-free so the workshop runs identically for every attendee. A production RAG system would normally use a trained embedding model.
@@ -98,7 +98,7 @@ It prints the sections retrieved for a fixed set of questions and fails if the f
 
 ### Request flow
 
-With **Use Knowledge Base (RAG)** enabled, a `/chat` request runs a workflow with these stages:
+With **Use Knowledge Base (RAG)** enabled, a `/chat` request runs a pipeline with these stages:
 
 1. `analyze_query_intent` - a short LLM call that classifies the question
 2. `retrieve_documents` - local vectorisation plus a ChromaDB similarity search
@@ -138,16 +138,21 @@ Part of the observability stack is already in place before Lab 1.
 **Already configured in the repository:**
 
 - OpenTelemetry logging to Dynatrace, exported to `{DT_ENDPOINT}/v1/logs` with `Api-Token` authentication, using a batch processor and the resource attribute `service.name = ai-chat-service-{ATTENDEE_ID}`
-- `@workflow` and `@task` decorators on the RAG pipeline functions, imported conditionally
+- FastAPI instrumentation, which starts exporting HTTP spans once Lab 1 adds a tracer provider
+- `@chain_step` and `@retriever_step` decorators on the RAG pipeline functions. They use the OpenInference tracer when there is one and do nothing otherwise
+- `record_response_model()` in `app/main.py`, which adds `gen_ai.response.model` to the LLM spans. OpenInference's LangChain instrumentation does not record it, and the token and cost queries in Labs 2 to 4 group by it
 
 **Added by the attendee in Lab 1:**
 
-- Uncommenting `traceloop-sdk` in `app/requirements.txt`
-- Initialising Traceloop with the attendee service name, the Dynatrace OTLP endpoint and the API token
+- Uncommenting the two `openinference` packages in `app/requirements.txt`
+- Creating an OpenInference tracer provider with the attendee service name, the Dynatrace OTLP endpoint and the API token, with `gen_ai.*` attributes enabled
+- Instrumenting LangChain with `LangChainInstrumentor`
 
-If Traceloop is not installed, the application still runs. The decorators fall back to no-ops and the `Traceloop.set_association_properties` call is skipped, so the RAG hierarchy and AI-specific attributes simply do not appear until Lab 1 is complete.
+If OpenInference is not set up, the application still runs. The decorators fall back to no-ops and no spans are exported, so only logs reach Dynatrace until Lab 1 is complete.
 
-When Traceloop is active, each chat request also records association properties for the user question, the RAG setting and the error-simulation setting.
+Once tracing is active, the `POST /chat` span also records the user question, the selected model, the RAG setting and the error-simulation setting.
+
+OpenInference sends spans only. The `gen_ai.client.*` metrics that OpenLLMetry used to send no longer arrive, so check the AI Observability app's token and cost tiles in your tenant before a session. The labs' own queries read spans and are not affected.
 
 ---
 
@@ -252,7 +257,7 @@ app/
   main.py               FastAPI service, RAG pipeline, local vectoriser
   knowledge/            Markdown knowledge base used for retrieval
   eval_rag.py           Retrieval check (offline) and RAG on/off check (--llm)
-  requirements.txt      Dependencies, with traceloop-sdk commented out for Lab 1
+  requirements.txt      Dependencies, with the openinference packages commented out for Lab 1
   static/index.html     Self-contained chat UI
 docs/                   Published workshop guide
 ```
@@ -261,9 +266,9 @@ docs/                   Published workshop guide
 
 ## Troubleshooting
 
-**No traces in Dynatrace.** Traces appear only after Lab 1. Confirm that `traceloop-sdk` is uncommented and installed, that the Traceloop initialisation sits below the marker and after `load_dotenv()`, and that `DT_ENDPOINT` ends with `/api/v2/otlp`.
+**No traces in Dynatrace.** Traces appear only after Lab 1. Confirm that both `openinference` packages are uncommented and installed, that the OpenInference setup sits below the marker and after `load_dotenv()`, that `DT_ENDPOINT` ends with `/api/v2/otlp`, and that the exporter endpoint adds `/v1/traces`.
 
-**Logs but no AI spans.** Logs can arrive before OpenLLMetry is initialised. That is expected before Lab 1.
+**Logs but no spans.** Logs arrive before OpenInference is initialised. That is expected before Lab 1.
 
 **Startup fails immediately.** RAG initialisation requires `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_CHAT_MODEL`. Re-run `configure.sh` and read its validation output.
 
@@ -286,7 +291,7 @@ docs/                   Published workshop guide
 
 ## Acknowledgments
 
-- OpenLLMetry / Traceloop
+- OpenInference (Arize)
 - Dynatrace
 - OpenTelemetry
 - LangChain and ChromaDB

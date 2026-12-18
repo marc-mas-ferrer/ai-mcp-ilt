@@ -11,8 +11,8 @@ This is a simple AI-powered Q&A service that uses:
 - LangChain for orchestration
 
 🎯 WORKSHOP OBJECTIVE:
-    Attendees will add OpenLLMetry/Traceloop instrumentation to this
-    service to send traces to Dynatrace.
+    Attendees will add OpenInference instrumentation to this service to
+    send traces to Dynatrace.
 """
 
 import os
@@ -34,9 +34,9 @@ else:
 # ╔══════════════════════════════════════════════════════════════════════════╗
 # ║  🔬 LAB 1: INSTRUMENTATION SECTION                                        ║
 # ║                                                                           ║
-# ║  TODO: Add Dynatrace OpenLLMetry instrumentation here                    ║
+# ║  TODO: Add OpenInference instrumentation for Dynatrace here               ║
 # ║  Follow the instructions in the workshop guide to add the                 ║
-# ║  Traceloop initialization code below this comment block.                  ║
+# ║  OpenInference initialization code below this comment block.              ║
 # ║                                                                           ║
 # ╚══════════════════════════════════════════════════════════════════════════╝
 
@@ -252,8 +252,8 @@ class HealthResponse(BaseModel):
 KNOWLEDGE_DIR = Path(__file__).parent / "knowledge"
 
 # Each knowledge-base section is indexed as one chunk, prefixed with its title
-# and section name, so a chunk about "Traceloop.init" still matches a query that
-# only says "OpenLLMetry". Sections are only split when they exceed CHUNK_SIZE,
+# and section name, so a chunk about "LangChainInstrumentor" still matches a query
+# that only says "OpenInference". Sections are only split when they exceed CHUNK_SIZE,
 # so a block of related facts (such as the OTLP configuration) is never cut in
 # half.
 CHUNK_SIZE = 1500
@@ -476,15 +476,48 @@ class ChatBedrockViaLiteLLM(ChatOpenAI):
 
     LiteLLM speaks the OpenAI chat-completions protocol, so the transport is
     LangChain's ChatOpenAI. This subclass exists so the telemetry says what is
-    really happening: OpenLLMetry names the span after the class
-    (ChatBedrockViaLiteLLM.chat) and takes the provider from the class name and
-    LangChain's ls_provider, so Dynatrace shows an AWS provider, not "openai".
+    really happening: OpenInference names the span after the class
+    (ChatBedrockViaLiteLLM) and takes the provider from LangChain's ls_provider,
+    so Dynatrace shows gen_ai.provider.name = aws.bedrock, not "openai".
     """
 
     def _get_ls_params(self, stop=None, **kwargs):
         params = super()._get_ls_params(stop=stop, **kwargs)
         params["ls_provider"] = "amazon_bedrock"
         return params
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        result = super()._generate(
+            messages, stop=stop, run_manager=run_manager, **kwargs
+        )
+        record_response_model(run_manager, result)
+        return result
+
+
+def record_response_model(run_manager, result) -> None:
+    """
+    Add the model that answered to the current LLM span.
+
+    OpenInference's LangChain instrumentation does not record a response model,
+    so gen_ai.response.model would be missing. The workshop's token and cost
+    queries group by it. OpenInference turns llm.response.model_name into
+    gen_ai.response.model when the span ends.
+
+    Does nothing before Lab 1. Telemetry must never break an answer, so any
+    failure here is ignored.
+    """
+    try:
+        from openinference.instrumentation.langchain import LangChainInstrumentor
+
+        instrumentor = LangChainInstrumentor()
+        if not instrumentor.is_instrumented_by_opentelemetry:
+            return
+        span = instrumentor.get_span(run_manager.run_id)
+        model_name = (result.llm_output or {}).get("model_name")
+        if span and model_name:
+            span.set_attribute("llm.response.model_name", model_name)
+    except Exception as exc:
+        logger.debug("Response model not recorded on the LLM span: %s", exc)
 
 
 _model_clients: dict = {}
@@ -640,22 +673,33 @@ def maybe_simulate_error(simulate: bool, stage: str = "processing"):
 # RAG Pipeline Functions (Each creates distinct trace spans)
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Import Traceloop decorators for creating trace hierarchies
-try:
-    from traceloop.sdk.decorators import workflow, task
-    TRACELOOP_AVAILABLE = True
-except ImportError:
-    TRACELOOP_AVAILABLE = False
-    # Define no-op decorators if Traceloop not available
-    def workflow(name): return lambda f: f
-    def task(name): return lambda f: f
+# Decorators that turn each pipeline step into a span. Lab 1 sets up an
+# OpenInference tracer provider, and its tracers have chain and retriever
+# decorators. Before Lab 1 the tracer has neither, so the steps run unchanged.
+def _no_op_decorator(name): return lambda func: func
+
+chain_step = getattr(tracer, "chain", _no_op_decorator)
+retriever_step = getattr(tracer, "retriever", _no_op_decorator)
+
+
+def record_retrieved_documents(docs: list) -> None:
+    """Add the retrieved knowledge-base sections to the current retriever span."""
+    span = trace.get_current_span()
+    for index, doc in enumerate(docs):
+        prefix = f"retrieval.documents.{index}.document"
+        span.set_attributes({
+            f"{prefix}.id": f"{doc.metadata.get('source', 'unknown')}"
+                            f"#{doc.metadata.get('section', 'Overview')}",
+            f"{prefix}.content": doc.page_content,
+        })
+
 
 def select_documents(store, query: str) -> list:
     """
     Pick the knowledge-base sections to show the model for a query.
 
     The main topic is decided in two steps. If the question names a topic by
-    one of its front-matter keywords (for example "openllmetry" or "mcp"), that
+    one of its front-matter keywords (for example "openinference" or "mcp"), that
     topic wins, because a stray word match in another section, such as "this
     app", must not outvote the term the user actually asked about. Otherwise the
     topic of the best-matching section is used. All sections of the main topic
@@ -702,7 +746,7 @@ def select_documents(store, query: str) -> list:
     return selected
 
 
-@task(name="retrieve_documents")
+@retriever_step(name="retrieve_documents")
 def retrieve_documents(query: str) -> list:
     """
     # Step 2: Generate a local query vector and search ChromaDB
@@ -716,6 +760,7 @@ def retrieve_documents(query: str) -> list:
         logger.warning("Document retrieval skipped - vector store not initialized")
         return []
     docs = select_documents(vectorstore, query)
+    record_retrieved_documents(docs)
     logger.info("Documents retrieved from vector store", extra={
         "query_length": len(query),
         "documents_found": len(docs)
@@ -736,7 +781,7 @@ def build_environment_block() -> str:
         f"- Intent classification model: {LLM_INTENT_MODEL}\n"
         f"- Models you can select in the chat UI: {', '.join(LLM_AVAILABLE_MODELS)}\n"
         "- All models run on Amazon Bedrock, reached through the LiteLLM gateway; "
-        "LLM spans are named ChatBedrockViaLiteLLM.chat\n"
+        "LLM spans are named ChatBedrockViaLiteLLM\n"
         "- To find this app's traces in Dynatrace, run this DQL:\n"
         "fetch spans\n"
         f'| filter service.name == "{service}"\n'
@@ -745,7 +790,7 @@ def build_environment_block() -> str:
     )
 
 
-@task(name="generate_context")
+@chain_step(name="generate_context")
 def generate_context(docs: list) -> str:
     """
     Step 2: Format retrieved documents into context string
@@ -764,7 +809,7 @@ def generate_context(docs: list) -> str:
 # marks a cache point, which this app does not do, so expect none in the traces.
 RAG_SYSTEM_PROMPT = """You are an expert AI assistant for the Dynatrace AI Observability Workshop.
 You help intermediate developers and SREs who are new to observability, and you
-specialise in Dynatrace, OpenTelemetry, OpenLLMetry (Traceloop) and AI/LLM observability.
+specialise in Dynatrace, OpenTelemetry, OpenInference and AI/LLM observability.
 Each question arrives together with reference material taken from the workshop
 knowledge base. The reference material is accurate and current for this workshop.
 
@@ -841,9 +886,9 @@ punctuation or brackets that appear in neither.
 ## Scope and audience
 
 The users are attending a hands-on workshop. They run a RAG chatbot in a GitHub
-Codespace, add OpenLLMetry instrumentation to it, explore the resulting traces in
+Codespace, add OpenInference instrumentation to it, explore the resulting traces in
 Dynatrace, and investigate errors with the Dynatrace MCP server. Questions are
-usually about Dynatrace, OpenTelemetry, OpenLLMetry, DQL, token cost, or how
+usually about Dynatrace, OpenTelemetry, OpenInference, DQL, token cost, or how
 this workshop app is built. When a question is about the app itself, answer in
 terms of its actual pipeline and span names from the reference material. If a
 question is clearly outside observability, answer briefly and steer back to the
@@ -891,7 +936,7 @@ RAG_USER_TEMPLATE = """Reference material:
 
 Question: {question}"""
 
-@task(name="generate_response")
+@chain_step(name="generate_response")
 def generate_response(question: str, context: str, model: Optional[str] = None) -> str:
     """
     Step 3: Generate LLM response with context
@@ -930,7 +975,7 @@ def summarize_sources(docs: list) -> list:
             sources.append(label)
     return sources
 
-@task(name="analyze_query_intent")
+@chain_step(name="analyze_query_intent")
 def analyze_query_intent(query: str) -> dict:
     """
     Step 5: Quick LLM call to classify query intent
@@ -1074,7 +1119,7 @@ async def health_check():
         service_name=f"ai-chat-service-{ATTENDEE_ID}"
     )
 
-@workflow(name="rag_chat_pipeline")
+@chain_step(name="rag_chat_pipeline")
 def process_rag_chat(message: str, model: Optional[str] = None) -> tuple:
     """
     RAG Chat Pipeline - Groups all LLM calls under a single parent trace
@@ -1130,16 +1175,12 @@ async def chat(request: ChatRequest):
     # Add user's original question as a trace attribute for better visibility in Dynatrace
     # This captures the actual user input separately from the full RAG prompt
     # IMPORTANT: Set trace context FIRST so error logs correlate with the service
-    try:
-        from traceloop.sdk import Traceloop
-        Traceloop.set_association_properties({
-            "user.question": request.message,
-            "use_rag": str(request.use_rag),
-            "simulate_errors": str(request.simulate_errors),
-            "llm.selected_model": model
-        })
-    except Exception:
-        pass  # Traceloop not initialized, skip
+    trace.get_current_span().set_attributes({
+        "user.question": request.message,
+        "use_rag": request.use_rag,
+        "simulate_errors": request.simulate_errors,
+        "llm.selected_model": model
+    })
     
     # Simulate errors for workshop demonstration if enabled
     # This happens AFTER trace context is set so logs correlate with the service

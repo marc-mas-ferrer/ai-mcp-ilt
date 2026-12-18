@@ -26,7 +26,7 @@ nav_order: 1
   <div class="home-tile">
     <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
     <h3>Instrument AI applications</h3>
-    <p>Add OpenLLMetry and Traceloop to a Python AI app.</p>
+    <p>Add OpenInference to a Python AI app.</p>
   </div>
   <div class="home-tile">
     <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -54,7 +54,7 @@ nav_order: 1
 
 <ol class="home-agenda">
   <li><span class="home-agenda-time">15 min</span><div><a href="lab0-setup">Lab 0: Environment setup</a><p>Configure your GitHub Codespace.</p></div></li>
-  <li><span class="home-agenda-time">15 min</span><div><a href="lab1-instrumentation">Lab 1: AI instrumentation</a><p>Add OpenLLMetry to the sample app.</p></div></li>
+  <li><span class="home-agenda-time">15 min</span><div><a href="lab1-instrumentation">Lab 1: AI instrumentation</a><p>Add OpenInference to the sample app.</p></div></li>
   <li><span class="home-agenda-time">30 min</span><div><a href="lab2-explore-traces">Lab 2: Explore traces</a><p>Analyze AI traces in Dynatrace.</p></div></li>
   <li><span class="home-agenda-time">30 min</span><div><a href="lab3-dynatrace-mcp">Lab 3: Dynatrace MCP</a><p>Use MCP for agentic AI.</p></div></li>
   <li><span class="home-agenda-time">30 min</span><div><a href="lab4-automation">Lab 4: Workflow automation</a><p>Automate AI cost monitoring.</p></div></li>

@@ -246,7 +246,7 @@ FastAPI instrumented - HTTP endpoints will create trace spans
 RAG initialized successfully for attendee: {YOUR_ATTENDEE_ID}
    Vectoriser: local-hashing-384
    Knowledge files: 7
-   Documents indexed: 43
+   Documents indexed: 44
    Answer model: amazon-nova-lite
    Intent model: amazon-nova-micro
    Selectable models: amazon-nova-micro, amazon-nova-lite, claude-haiku-5-5
@@ -480,7 +480,7 @@ The application stops on purpose if retrieval cannot be initialised, rather than
 
 Your Workshop ID, Codespace, LiteLLM gateway, local RAG retrieval and Dynatrace credentials are configured.
 
-In Lab 1, you will add OpenLLMetry instrumentation and begin sending AI traces to Dynatrace.
+In Lab 1, you will add OpenInference instrumentation and begin sending AI traces to Dynatrace.
 
 <div class="lab-nav">
   <a href="./">← Home</a>

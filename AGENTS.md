@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents like Claude Code (claude.ai/code
 
 ## Project Summary
 
-Hands-on workshop teaching AI/LLM observability with Dynatrace. Attendees run a RAG chatbot in GitHub Codespaces, add OpenLLMetry instrumentation, and analyze traces.
+Hands-on workshop teaching AI/LLM observability with Dynatrace. Attendees run a RAG chatbot in GitHub Codespaces, add OpenInference instrumentation, and analyze traces.
 
 ## Commands
 
@@ -37,16 +37,16 @@ docs/                # Jekyll GitHub Pages - lab guides (lab0-lab4)
 
 ### LLM client and telemetry
 
-Chat models are Amazon Bedrock models (Nova Micro, Nova Lite, Claude Haiku 5.5) behind a LiteLLM gateway (OpenAI-compatible protocol). `ChatBedrockViaLiteLLM` (a `ChatOpenAI` subclass in `app/main.py`) makes OpenLLMetry name LLM spans `ChatBedrockViaLiteLLM.chat` and set `gen_ai.system` to `AWS`; the class name must contain "bedrock" for that detection to work. Create clients only through `make_chat_model()`. The intent task uses `intent_llm`; answers use the model selected per request.
+Chat models are Amazon Bedrock models (Nova Micro, Nova Lite, Claude Haiku 5.5) behind a LiteLLM gateway (OpenAI-compatible protocol). `ChatBedrockViaLiteLLM` (a `ChatOpenAI` subclass in `app/main.py`) makes OpenInference name LLM spans `ChatBedrockViaLiteLLM` and set `gen_ai.provider.name` to `aws.bedrock`, which it derives from `ls_provider = "amazon_bedrock"`. Its `_generate` also calls `record_response_model()`: OpenInference's LangChain instrumentation does not set `gen_ai.response.model`, and every token and cost query in Labs 2-4 groups by it, so do not remove that call. Create clients only through `make_chat_model()`. The intent task uses `intent_llm`; answers use the model selected per request.
 
 ### RAG Pipeline Flow (`app/main.py`)
 
 ```
-@workflow: process_rag_chat()
-  ├── @task: analyze_query_intent()   → LLM classifies query type
-  ├── @task: retrieve_documents()     → select_documents(): best section → whole topic (+ related)
-  ├── @task: generate_context()       → Format sections + workshop environment block
-  └── @task: generate_response()      → Static system prompt; context sits next to the question
+@chain_step: process_rag_chat()                → span "rag_chat_pipeline"
+  ├── @chain_step: analyze_query_intent()      → LLM classifies query type
+  ├── @retriever_step: retrieve_documents()    → select_documents(): best section → whole topic (+ related)
+  ├── @chain_step: generate_context()          → Format sections + workshop environment block
+  └── @chain_step: generate_response()         → Static system prompt; context sits next to the question
 ```
 
 Retrieval uses `LocalHashingEmbeddings` (local, no embedding span). A topic named in the
@@ -61,22 +61,26 @@ knowledge files.
 |----------|----------------|-------|
 | `LLM_BASE_URL` | Must end with `/v1` | LiteLLM gateway |
 | `LLM_CHAT_MODEL` | `amazon-nova-lite` | Default answer model. LiteLLM alias for a Bedrock model; `LLM_INTENT_MODEL` (default `amazon-nova-micro`) classifies queries, `LLM_AVAILABLE_MODELS` feeds the UI dropdown |
-| `DT_ENDPOINT` | Must end with `/api/v2/otlp` | Common mistake to omit suffix |
+| `DT_ENDPOINT` | Must end with `/api/v2/otlp` | Common mistake to omit suffix. The trace and log exporters append `/v1/traces` and `/v1/logs` in code |
 
 ## Code Patterns
 
-### Traceloop Decorators
+### OpenInference Decorators
 ```python
-from traceloop.sdk.decorators import workflow, task
+# `tracer` is an OpenInference tracer only after Lab 1. Before that these are no-ops.
+chain_step = getattr(tracer, "chain", _no_op_decorator)
+retriever_step = getattr(tracer, "retriever", _no_op_decorator)
 
-@workflow(name="rag_chat_pipeline")
+@chain_step(name="rag_chat_pipeline")
 def process_rag_chat(message: str):
     ...
 
-@task(name="retrieve_documents")  
+@retriever_step(name="retrieve_documents")
 def retrieve_documents(query: str):
     ...
 ```
+
+The app must keep working without the `openinference` packages, because attendees install them in Lab 1. Never import them unconditionally outside the Lab 1 marker.
 
 ### FastAPI Lifespan (Modern Pattern)
 ```python
@@ -132,7 +136,9 @@ Used in Lab 3 for practicing error investigation with Dynatrace MCP.
 |-------|-------|-----|
 | Chat returns "Failed to send message" on long responses | Default fetch timeout | UI has 2-min AbortController timeout |
 | Edits to `app/knowledge/` or `main.py` have no effect | Auto-reload is disabled | Stop and restart the app |
-| No prompt caching (`gen_ai.usage.cache_read_input_tokens` is 0) | The workshop's Bedrock models report cached tokens only when a request marks a cache point; the app does not | Expected. Add explicit cache points if caching becomes a lab topic |
+| No prompt caching (`gen_ai.usage.cache_read_input_tokens` is 0 or missing) | The workshop's Bedrock models report cached tokens only when a request marks a cache point; the app does not | Expected. Add explicit cache points if caching becomes a lab topic |
+| `gen_ai.*` attributes missing, only `llm.*` present | `enable_genai_semconv` not set | Pass `TraceConfig(enable_genai_semconv=True)` to both `TracerProvider` and `LangChainInstrumentor().instrument()` |
+| No `chroma.query` span, no `gen_ai.client.*` metrics | OpenInference has no ChromaDB instrumentation and sends spans only | Expected. Retrieval is covered by the `retrieve_documents` span |
 | Deprecation warning on startup | `@app.on_event("startup")` | Use `lifespan` context manager |
 
 ## Protected Files

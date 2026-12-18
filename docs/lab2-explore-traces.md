@@ -28,7 +28,7 @@ By the end of this lab, you will be able to:
 
 | Capability | Basic tracing | Dynatrace |
 |---|---|---|
-| Collect traces | OpenTelemetry | Native OTLP and OpenLLMetry |
+| Collect traces | OpenTelemetry | Native OTLP, including OpenInference |
 | Inspect token usage | Span attributes | Unified with service and cost analysis |
 | Correlate application behaviour | Manual | Connected traces, logs, and service context |
 | Investigate failures | Manual investigation | End-to-end trace and log analysis |
@@ -105,6 +105,8 @@ Open a trace associated with the `/chat` endpoint.
 
 ![Trace detail](assets/images/trace_dive.png)
 
+> The screenshots in this lab were taken with an earlier version of the application. Your model, provider and span names will differ: use the trace structure in Step 4 as the reference.
+
 ---
 
 ## Your Mission
@@ -157,37 +159,45 @@ A RAG request should contain a structure similar to this:
 ```text
 POST /chat
 ├── error_simulation
-└── rag_chat_pipeline.workflow
-    ├── analyze_query_intent.task
-    │   └── LLM chat call
-    ├── retrieve_documents.task
-    │   └── chroma.query
-    ├── generate_context.task
-    └── generate_response.task
-        └── LLM chat call
+└── rag_chat_pipeline
+    ├── analyze_query_intent
+    │   └── ChatBedrockViaLiteLLM
+    ├── retrieve_documents
+    ├── generate_context
+    └── generate_response
+        └── ChatBedrockViaLiteLLM
 ```
 
-The exact names of automatically generated spans may vary depending on the versions of LangChain, Traceloop, OpenTelemetry, and LiteLLM used in the workshop. The important structure is:
+You will also see short `POST /chat http receive` and `POST /chat http send` spans, which FastAPI instrumentation adds. The important structure is:
 
 1. The incoming HTTP request
-2. The parent RAG workflow
+2. The parent RAG pipeline
 3. The intent-classification call
-4. Document retrieval and vector search
+4. Document retrieval
 5. Context generation
 6. The final LLM completion
+
+OpenInference marks each of its spans with a kind, in the `openinference.span.kind` attribute:
+
+| Kind | Meaning | Spans in this trace |
+|---|---|---|
+| `CHAIN` | A pipeline step | `rag_chat_pipeline`, `analyze_query_intent`, `generate_context`, `generate_response` |
+| `RETRIEVER` | A document search | `retrieve_documents` |
+| `LLM` | A model call | `ChatBedrockViaLiteLLM` |
 
 > **About `error_simulation`:** the application wraps a short span around its error-simulation check on every request, so you will see it even when the **Simulate Errors** toggle is off. When the toggle is off it does nothing and completes immediately. You will use it deliberately in a later exercise.
 
 ### 4.2 Examine an LLM span
 
-Open the LLM child span (`ChatBedrockViaLiteLLM.chat`) under `analyze_query_intent.task` or `generate_response.task`.
+Open the LLM child span (`ChatBedrockViaLiteLLM`) under `analyze_query_intent` or `generate_response`.
 
 Look for the following attributes when available:
 
 | Attribute | Description |
 |---|---|
-| `gen_ai.system` | The provider recorded by the instrumentation: `AWS` (Amazon Bedrock) |
-| `gen_ai.request.model` | The model requested by the application |
+| `gen_ai.operation.name` | The type of call: `chat` |
+| `gen_ai.provider.name` | The provider recorded by the instrumentation: `aws.bedrock` (Amazon Bedrock) |
+| `gen_ai.request.model` | The model alias used for the request |
 | `gen_ai.response.model` | The model alias returned by the gateway |
 | `gen_ai.request.temperature` | The temperature the application requested. The gateway forwards it to the Nova models but not to Claude Haiku 5.5, which accepts only its default temperature |
 | `gen_ai.usage.input_tokens` | Number of input tokens processed |
@@ -195,19 +205,19 @@ Look for the following attributes when available:
 
 In this workshop the application requests a LiteLLM alias such as `amazon-nova-micro` or `amazon-nova-lite`, and the gateway routes it to the matching Amazon Bedrock model. The gateway answers with the alias, so both `gen_ai.request.model` and `gen_ai.response.model` show it. The Bedrock inference profile never appears in the telemetry, because the application only ever talks to LiteLLM.
 
-Compare the two LLM spans in one trace. The span under `analyze_query_intent.task` always uses `amazon-nova-micro`, the cheap classifier. The span under `generate_response.task` uses the model selected in the **Model** dropdown, `amazon-nova-lite` unless you changed it. If you select `amazon-nova-micro`, both spans show the same model.
+Compare the two LLM spans in one trace. The span under `analyze_query_intent` always uses `amazon-nova-micro`, the cheap classifier. The span under `generate_response` uses the model selected in the **Model** dropdown, `amazon-nova-lite` unless you changed it. If you select `amazon-nova-micro`, both spans show the same model.
 
-> **Why is it called `ChatBedrockViaLiteLLM`?** LiteLLM exposes Amazon Bedrock through the OpenAI chat-completions protocol, so the application uses LangChain's OpenAI-compatible client. The workshop app wraps it in a small class named `ChatBedrockViaLiteLLM`. OpenLLMetry names the span after the client class and derives the provider from it, so the trace says Amazon Bedrock (`gen_ai.system = AWS`) rather than "openai". Without that class you would see `ChatOpenAI.chat` and `openai`, even though no OpenAI service is involved. Claude Haiku 5.5 also shows `AWS`, because Bedrock is the service that hosts it.
+> **Why is it called `ChatBedrockViaLiteLLM`?** LiteLLM exposes Amazon Bedrock through the OpenAI chat-completions protocol, so the application uses LangChain's OpenAI-compatible client. The workshop app wraps it in a small class named `ChatBedrockViaLiteLLM`. OpenInference names the span after the client class and takes the provider that the class reports, so the trace says Amazon Bedrock (`gen_ai.provider.name = aws.bedrock`) rather than "openai". Without that class you would see `ChatOpenAI` and `openai`, even though no OpenAI service is involved. Claude Haiku 5.5 also shows `aws.bedrock`, because Bedrock is the service that hosts it.
 
 ### 4.3 View prompts and responses
 
 Depending on the active instrumentation and capture settings, the span may contain prompt and completion attributes such as:
 
-- `gen_ai.prompt.0.content`
-- `gen_ai.prompt.0.role`
-- `gen_ai.completion.0.content`
-- `gen_ai.completion.0.role`
-- `gen_ai.completion.0.finish_reason`
+- `gen_ai.input.messages`: the messages sent to the model, each with its role and text
+- `gen_ai.output.messages`: the model's answer
+- `gen_ai.response.finish_reasons`: why the model stopped writing, for example `stop`
+
+The message attributes are JSON text. OpenInference also records the same content under its own names, such as `llm.input_messages.0.message.content`, so you will see each prompt more than once.
 
 Compare the short intent-classification call with the final response-generation call. Consider:
 
@@ -216,7 +226,7 @@ Compare the short intent-classification call with the final response-generation 
 - Does the final prompt include the retrieved context?
 - Does the completion use information from that context?
 
-> Prompt and completion capture can expose application or user data. Production environments should apply suitable access controls and data-handling policies.
+> Prompt and completion capture can expose application or user data. Production environments should apply suitable access controls and data-handling policies. OpenInference can also leave the content out: set `OPENINFERENCE_HIDE_INPUTS=true` and `OPENINFERENCE_HIDE_OUTPUTS=true`. That covers the OpenInference spans only. This application also records the question itself on the `POST /chat` span, as `user.question`, and you would have to remove that in the code.
 
 </div>
 
@@ -228,14 +238,14 @@ The application converts each question into a vector inside the Codespace, using
 
 ### 5.1 Examine document retrieval
 
-Locate the `retrieve_documents.task` span. This task:
+Locate the `retrieve_documents` span. This step:
 
 1. Converts the question into a vector locally
 2. Searches the ChromaDB collection
 3. Selects the most relevant document chunks
 4. Returns those chunks to the RAG pipeline
 
-Because vectorisation happens in-process, you should not expect a remote embedding span, hosted-model token attributes, or an embedding cost for this operation. What you can observe is the surrounding task span and the ChromaDB query beneath it.
+Because vectorisation happens in-process, you should not expect a remote embedding span, hosted-model token attributes, or an embedding cost for this operation. What you can observe is the `retrieve_documents` span, which covers both the vectorisation and the ChromaDB search.
 
 > In a production RAG system this step would normally call a trained embedding model, and that call would appear as its own span with its own token usage and latency. The workshop uses a local function so that every attendee gets identical, repeatable retrieval without an extra dependency.
 
@@ -245,26 +255,28 @@ Because vectorisation happens in-process, you should not expect a remote embeddi
 
 ## Step 6: Analyse Vector Search
 
-### 6.1 Find the vector-store span
+### 6.1 Find the retriever span
 
-Under `retrieve_documents.task`, look for a span named `chroma.query` or another span associated with ChromaDB.
+Open the `retrieve_documents` span again. Its `openinference.span.kind` is `RETRIEVER`, which marks it as a document search rather than a model call.
 
 ### 6.2 Examine the vector search
 
-Depending on the instrumentation version, you may see attributes such as:
+Look for these attributes:
 
 | Attribute | Description |
 |---|---|
-| `db.system` | The database or vector-store system |
-| `db.operation` | The operation performed |
-| `db.chroma.query.n_results` | Number of results requested or returned |
-| `db.chroma.query.embeddings_count` | Number of query embeddings |
+| `gen_ai.operation.name` | The type of operation: `retrieval` |
+| `gen_ai.retrieval.query.text` | The question that was searched for |
+| `retrieval.documents.0.document.id` | The first section returned, as `file#section`. The next ones are numbered 1, 2 and so on |
+| `retrieval.documents.0.document.content` | The text of that section |
+
+> **Why is there no separate ChromaDB span?** OpenInference has no instrumentation for ChromaDB. The application creates the `retrieve_documents` span itself, with an OpenInference decorator, and adds the returned sections to it. You can cover any step this way when no automatic instrumentation exists.
 
 The RAG application is configured to find the knowledge-base section that best matches the question and return it together with the other sections of the same topic, plus up to two closely related sections from other topics. The number of sections therefore varies from about one to ten, depending on the topic.
 
 Consider:
 
-- How long does vector search take compared with the LLM calls?
+- How long does retrieval take compared with the LLM calls?
 - How many document chunks are returned?
 - Do the returned sources appear relevant to the original question?
 - Would changing the number of retrieved chunks improve the response or only increase the prompt size?
@@ -373,7 +385,7 @@ fetch spans
 
 Try changing the visualisation to **Categorical**. Look for the operations with the highest average duration.
 
-> Not every span represents an LLM request. The result can include HTTP, workflow, task, vector-store, and LLM spans.
+> Not every span represents an LLM request. The result can include HTTP, chain, retriever, and LLM spans.
 
 </div>
 
@@ -489,7 +501,7 @@ Look for periods where token usage increases more quickly than the number of req
 | High output utilisation | Response is approaching the output limit | Constrain or split the response |
 | Token spikes | Unusual traffic, input, or application behaviour | Investigate the affected spans |
 | Tokens increase faster than requests | Average request size is increasing | Compare prompts and retrieval results |
-| Slow requests with normal token usage | Delay may be outside model generation | Examine workflow and vector-search spans |
+| Slow requests with normal token usage | Delay may be outside model generation | Examine the pipeline and retrieval spans |
 
 </div>
 
@@ -502,7 +514,7 @@ Look for periods where token usage increases more quickly than the number of req
 Tick each item as you confirm it. If every box is checked, you are ready for Lab 3.
 {: .checkpoint-intro }
 
-- Open a trace for the `/chat` endpoint and identify the workflow, task, vector-store and LLM spans
+- Open a trace for the `/chat` endpoint and identify the chain, retriever and LLM spans
 - Find both LLM calls in a RAG request and inspect their prompts, completions and token attributes
 - Explain why local vectorisation does not create a remote model span
 - Load both lookup tables and calculate token utilisation and estimated cost
@@ -534,10 +546,9 @@ Tick each item as you confirm it. If every box is checked, you are ready for Lab
 <details markdown="1">
 <summary>LLM attributes are missing</summary>
 
-1. Confirm that the Traceloop SDK is installed.
-2. Confirm that `Traceloop.init()` runs when the application starts.
-3. Look at the LLM child span rather than only the parent HTTP or workflow span.
-4. Check all available span attributes, because names can vary between instrumentation versions.
+1. Confirm that the application printed `OpenInference initialised` when it started.
+2. Look at the LLM child span (`ChatBedrockViaLiteLLM`) rather than only the parent HTTP or chain span.
+3. If the span has `llm.*` attributes but no `gen_ai.*` attributes, the option that writes them is missing. Confirm that your Lab 1 code contains `TraceConfig(enable_genai_semconv=True)` and passes `config=trace_config` to both `TracerProvider` and `LangChainInstrumentor().instrument()`, then restart the application.
 
 </details>
 
@@ -568,7 +579,7 @@ Confirm that every value in `gen_ai.response.model` exists in the lookup table's
 <details markdown="1">
 <summary>Token values are null</summary>
 
-Make sure you selected LLM spans. Workflow, task, HTTP and ChromaDB spans do not necessarily contain `gen_ai.usage.*` attributes.
+Make sure you selected LLM spans. HTTP, chain and retriever spans do not contain `gen_ai.usage.*` attributes.
 
 </details>
 
@@ -583,6 +594,13 @@ Make sure you selected LLM spans. Workflow, task, HTTP and ChromaDB spans do not
 
 </details>
 
+<details markdown="1">
+<summary>Some Explorer tiles are empty, but my traces are there</summary>
+
+OpenInference sends spans, not metrics, so a tile that is built on metrics can stay empty. Your data is not lost: the token counts, models and durations are on the spans. Continue with the lab, because every DQL query in it reads spans.
+
+</details>
+
 </div>
 
 ---
@@ -591,7 +609,7 @@ Make sure you selected LLM spans. Workflow, task, HTTP and ChromaDB spans do not
 
 <div class="persona-box developer" markdown="1">
 
-You can follow a RAG request through its complete trace, distinguish workflow, task, vector-store and LLM spans, and inspect prompts, completions, token usage and latency at each stage.
+You can follow a RAG request through its complete trace, distinguish chain, retriever and LLM spans, and inspect prompts, completions, token usage and latency at each stage.
 
 **When a RAG response is poor:** inspect the retrieved documents, the generated context, the final prompt and the completion before changing the model.
 

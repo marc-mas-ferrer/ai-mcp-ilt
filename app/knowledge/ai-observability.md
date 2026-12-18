@@ -14,11 +14,11 @@ A large system prompt is sent on every request. Retrieved context adds input tok
 
 ## Prompt caching
 
-Providers can cache a repeated prompt prefix, charging less for the cached part. Some providers do this automatically for long prompts, while the Bedrock models in this workshop only report cached tokens when the request marks a cache point. This workshop app does not mark cache points, so expect gen_ai.usage.cache_read_input_tokens to be 0. The app still keeps a long, stable system prompt at the start and puts the changing context after it, which is the layout caching needs.
+Providers can cache a repeated prompt prefix, charging less for the cached part. Some providers do this automatically for long prompts, while the Bedrock models in this workshop only report cached tokens when the request marks a cache point. This workshop app does not mark cache points, so expect gen_ai.usage.cache_read_input_tokens to be 0 or missing. The app still keeps a long, stable system prompt at the start and puts the changing context after it, which is the layout caching needs.
 
 ## Debugging a poor RAG answer
 
-Inspect the retrieved documents first, then the generated context, the final prompt and the completion, before changing the model. In a trace, check that the retrieve_documents task returned relevant chunks, that the context reached the prompt, and that the answer used it. Most poor RAG answers come from retrieval or prompt problems, not from the model.
+Inspect the retrieved documents first, then the generated context, the final prompt and the completion, before changing the model. In a trace, check that the retrieve_documents span returned relevant chunks, that the context reached the prompt, and that the answer used it. Most poor RAG answers come from retrieval or prompt problems, not from the model.
 
 ## Signals worth monitoring
 

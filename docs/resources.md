@@ -17,8 +17,9 @@ Use this page as a reference for the technologies, configuration, DQL queries, a
 | Resource | Link |
 |---|---|
 | Dynatrace documentation | [docs.dynatrace.com](https://docs.dynatrace.com) |
-| AI Observability overview | [Send AI Observability data to Dynatrace](https://docs.dynatrace.com/docs/observe/dynatrace-for-ai-observability/get-started) |
-| OpenLLMetry getting started | [Get started with OpenLLMetry](https://docs.dynatrace.com/docs/observe/dynatrace-for-ai-observability/get-started/openllmetry) |
+| AI Observability overview | [Send AI Observability data to Dynatrace](https://docs.dynatrace.com/latest/observe/get-started) |
+| OpenInference getting started | [Get started with OpenInference](https://docs.dynatrace.com/latest/observe/get-started/openinference) |
+| OpenLLMetry end of support | [End-of-support notice](https://docs.dynatrace.com/latest/news/end-of-life-announcements#openllmetry) |
 | OpenTelemetry and Dynatrace | [OpenTelemetry ingestion](https://docs.dynatrace.com/docs/ingest-from/opentelemetry) |
 | OpenTelemetry troubleshooting | [Troubleshoot OTel ingestion](https://docs.dynatrace.com/docs/ingest-from/opentelemetry/troubleshooting) |
 | Dynatrace Query Language | [DQL documentation](https://docs.dynatrace.com/docs/discover-dynatrace/references/dynatrace-query-language) |
@@ -26,12 +27,12 @@ Use this page as a reference for the technologies, configuration, DQL queries, a
 | Dynatrace MCP server | [Dynatrace MCP](https://docs.dynatrace.com/docs/dynatrace-intelligence/dynatrace-mcp) |
 | Dynatrace Workflows | [Workflow automation](https://docs.dynatrace.com/docs/analyze-explore-automate/workflows) |
 
-### OpenLLMetry and OpenTelemetry
+### OpenInference and OpenTelemetry
 
 | Resource | Link |
 |---|---|
-| OpenLLMetry repository | [traceloop/openllmetry](https://github.com/traceloop/openllmetry) |
-| Traceloop documentation | [traceloop.com/docs](https://www.traceloop.com/docs) |
+| OpenInference repository | [Arize-ai/openinference](https://github.com/Arize-ai/openinference) |
+| OpenInference documentation | [openinf.dev](https://openinf.dev/) |
 | OpenTelemetry Python | [OTel Python](https://opentelemetry.io/docs/languages/python/) |
 | OTLP specification | [OTLP spec](https://opentelemetry.io/docs/specs/otlp/) |
 | GenAI semantic conventions | [GenAI conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) |
@@ -63,7 +64,7 @@ GitHub Codespace
     ├── Local deterministic vectoriser (384 dimensions, in-process)
     ├── Local ChromaDB vector store (in memory)
     ├── OpenTelemetry logging and FastAPI instrumentation
-    └── OpenLLMetry instrumentation (added in Lab 1)
+    └── OpenInference instrumentation (added in Lab 1)
              │
              ├── OTLP traces and logs ──► Dynatrace
              │
@@ -128,34 +129,61 @@ After running `configure.sh`, reload VS Code with **Developer: Reload Window**.
 
 ```python
 import os
-from traceloop.sdk import Traceloop
 
+from openinference.instrumentation import TraceConfig, TracerProvider
+from openinference.instrumentation.langchain import LangChainInstrumentor
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+# Read the Dynatrace configuration loaded from .env
 ATTENDEE_ID = os.getenv("ATTENDEE_ID", "workshop-attendee")
 DT_ENDPOINT = os.getenv("DT_ENDPOINT")
 DT_API_TOKEN = os.getenv("DT_API_TOKEN")
 
-os.environ["OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE"] = "delta"
-
+# Initialise OpenInference only when the required Dynatrace values are present
 if DT_ENDPOINT and DT_API_TOKEN:
-    headers = {
-        "Authorization": f"Api-Token {DT_API_TOKEN}"
-    }
+    # Record the gen_ai.* attributes that Dynatrace AI Observability reads
+    trace_config = TraceConfig(enable_genai_semconv=True)
 
-    Traceloop.init(
-        app_name=f"ai-chat-service-{ATTENDEE_ID}",
-        api_endpoint=DT_ENDPOINT,
-        headers=headers
+    # The service name identifies your application in Dynatrace
+    tracer_provider = TracerProvider(
+        resource=Resource.create({"service.name": f"ai-chat-service-{ATTENDEE_ID}"}),
+        config=trace_config,
     )
+
+    # Send the spans to Dynatrace over OTLP
+    span_exporter = OTLPSpanExporter(
+        endpoint=f"{DT_ENDPOINT}/v1/traces",
+        headers={"Authorization": f"Api-Token {DT_API_TOKEN}"},
+    )
+    tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
+    trace.set_tracer_provider(tracer_provider)
+
+    # Create a span for every LangChain model call
+    LangChainInstrumentor().instrument(
+        tracer_provider=tracer_provider,
+        config=trace_config,
+    )
+
+    print("OpenInference initialised")
+    print(f"   Service: ai-chat-service-{ATTENDEE_ID}")
+    print(f"   Endpoint: {DT_ENDPOINT}/v1/traces")
+else:
+    print("Dynatrace configuration not found")
+    print("   Check DT_ENDPOINT and DT_API_TOKEN in .env")
 ```
 
 | Item | Value |
 |---|---|
 | Service name | `ai-chat-service-{YOUR_ATTENDEE_ID}` |
-| OTLP endpoint | Must end with `/api/v2/otlp` |
+| OTLP endpoint | `DT_ENDPOINT` must end with `/api/v2/otlp`; the trace exporter adds `/v1/traces` |
+| GenAI attributes | `enable_genai_semconv=True`, so spans carry the `gen_ai.*` attributes that Dynatrace reads |
 | Ingest authentication | `Authorization: Api-Token dt0c01...` |
 | MCP authentication | `Bearer dt0s16...`, a separate credential |
 
-Logging is configured in the repository and runs before Lab 1. The Traceloop initialisation above is what adds AI-specific telemetry.
+Logging is configured in the repository and runs before Lab 1. The OpenInference setup above is what adds traces and AI-specific telemetry.
 
 ---
 
@@ -184,7 +212,7 @@ Logging is configured in the repository and runs before Lab 1. The Traceloop ini
 | `amazon-nova-lite` | `us.amazon.nova-lite-v1:0` |
 | `claude-haiku-5-5` | `us.anthropic.claude-haiku-5-5` |
 
-Spans record the LiteLLM alias in `gen_ai.request.model` and `gen_ai.response.model`, never the Bedrock inference profile. LLM spans are named `ChatBedrockViaLiteLLM.chat` and carry `gen_ai.system = AWS`. The client speaks the OpenAI chat-completions protocol to LiteLLM, which translates it for Amazon Bedrock.
+Spans record the LiteLLM alias in `gen_ai.request.model` and `gen_ai.response.model`, never the Bedrock inference profile. LLM spans are named `ChatBedrockViaLiteLLM` and carry `gen_ai.provider.name = aws.bedrock`. The client speaks the OpenAI chat-completions protocol to LiteLLM, which translates it for Amazon Bedrock.
 
 ---
 
@@ -401,9 +429,9 @@ The workshop uses two different Dynatrace tokens, and they are not interchangeab
 | Environment variable | `DT_API_TOKEN` |
 | Prefix | `dt0c01.` |
 | Authentication | `Api-Token` |
-| Used by | OpenTelemetry and Traceloop exporters |
+| Used by | OpenTelemetry trace and log exporters |
 
-For a Classic access token, Dynatrace documents the required scopes for OpenLLMetry ingestion as `openTelemetryTrace.ingest`, `metrics.ingest` and `logs.ingest`. A platform token can be used instead, with the `openpipeline:traces:ingest`, `openpipeline:metrics:ingest` and `openpipeline:logs:ingest` scopes. See [Get started with OpenLLMetry](https://docs.dynatrace.com/docs/observe/dynatrace-for-ai-observability/get-started/openllmetry).
+The workshop application sends traces and logs, so a Classic access token needs the `openTelemetryTrace.ingest` and `logs.ingest` scopes. Dynatrace also accepts a platform token with the `openpipeline:traces:ingest` and `openpipeline:logs:ingest` scopes, but that token uses the `Bearer` scheme, so the workshop code would have to change. See [Get started with OpenInference](https://docs.dynatrace.com/latest/observe/get-started/openinference).
 
 ### MCP platform token
 
@@ -442,10 +470,10 @@ do
 done
 ```
 
-### Confirm Traceloop is available
+### Confirm OpenInference is available
 
 ```bash
-python -c "from traceloop.sdk import Traceloop; print('Traceloop available')"
+python -c "from openinference.instrumentation.langchain import LangChainInstrumentor; print('OpenInference available')"
 ```
 
 ### Test the local application
@@ -488,9 +516,9 @@ Copy the key again, save `.env`, rerun `configure.sh --attendee-id=YOUR_WORKSHOP
 
 ### No traces appear
 
-Traces only appear after Lab 1. Check that `traceloop-sdk` is installed, `Traceloop.init()` ran at startup, `DT_ENDPOINT` ends with `/api/v2/otlp`, the application processed recent requests, and the Dynatrace timeframe includes them.
+Traces only appear after Lab 1. Check that both `openinference` packages are installed, the application printed `OpenInference initialised` at startup, `DT_ENDPOINT` ends with `/api/v2/otlp`, the application processed recent requests, and the Dynatrace timeframe includes them.
 
-Logs and HTTP spans can arrive before Lab 1, because those are configured in the repository.
+Logs arrive before Lab 1, because log export is configured in the repository. Spans, including the HTTP spans, do not: they need the tracer provider that you add in Lab 1.
 
 ### Lookup queries return no records
 
@@ -515,7 +543,7 @@ The observed value must exist in the lookup's `model` field.
 
 This is expected. Retrieval vectors are generated in-process by a deterministic hashing function, not by a trained embedding model, so nothing is sent to a hosted embedding endpoint.
 
-Look for the document-retrieval task and the ChromaDB vector-search span instead.
+Look for the `retrieve_documents` span instead.
 
 ### Dynatrace MCP does not appear in Copilot
 
@@ -554,15 +582,17 @@ The `apply` command is idempotent, so you can keep workflow and dashboard defini
 
 ### Zero-code AI observability with OneAgent
 
-In Lab 1 you instrumented the application by hand. Dynatrace OneAgent can capture AI telemetry with no code changes at all, which is usually the faster path for existing workloads. See [Send AI Observability data to Dynatrace](https://docs.dynatrace.com/docs/observe/dynatrace-for-ai-observability/get-started).
+In Lab 1 you instrumented the application by hand. Dynatrace OneAgent can capture AI telemetry with no code changes at all, which is usually the faster path for existing workloads. See [Send AI Observability data to Dynatrace](https://docs.dynatrace.com/latest/observe/get-started).
 
 ### Other instrumentation options
 
-Dynatrace ingests `gen_ai.*` telemetry from OpenLLMetry, OpenInference, plain OpenTelemetry and OneAgent, and presents them in the same experience. If your team already uses a different SDK, you do not need to switch to get the views you saw in Lab 2.
+Dynatrace ingests `gen_ai.*` telemetry from OpenInference, plain OpenTelemetry and OneAgent, and presents them in the same experience.
+
+If your team already uses OpenLLMetry, plan a move to OpenInference. Dynatrace still ingests OpenLLMetry traces, but support ends on January 31, 2027. The open-source [`dt-setup-openinference-migration`](https://github.com/Dynatrace/dynatrace-for-ai/blob/main/skills/dt-setup-openinference-migration/SKILL.md) skill guides an AI coding agent through the change.
 
 ### Evaluate AI quality, not just cost and latency
 
-This workshop measured tokens, latency and cost. It did not measure whether the answers were any good. Dynatrace supports LLM-as-a-judge scoring of production traces through the open-source `dt-evals` CLI, attaching quality scores to the same spans you already analysed, so regressions in completeness, relevance or toxicity surface alongside performance. See [LLM-as-a-judge evaluations](https://docs.dynatrace.com/docs/observe/dynatrace-for-ai-observability/get-started).
+This workshop measured tokens, latency and cost. It did not measure whether the answers were any good. Dynatrace recommends [Arize AX](https://arize.com/docs/ax) for evaluating response quality, including LLM-as-a-judge scoring. The earlier `dt-evals` CLI and the **Evaluations** tab in the AI Observability app are being retired. See [Evaluating agent response quality](https://docs.dynatrace.com/latest/observe/ai-observability-for-generative-ai).
 
 ### Multi-agent systems
 

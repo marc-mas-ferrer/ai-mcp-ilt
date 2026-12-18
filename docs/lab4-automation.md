@@ -68,7 +68,7 @@ How do I find my traces in Dynatrace?
 ```
 
 ```text
-How do I add OpenLLMetry to this app?
+How do I add OpenInference to this app?
 ```
 
 ```text
@@ -366,7 +366,7 @@ Use the result to identify:
 
 If you want this inside the workflow, add it as a second **Execute DQL query** task named `get_usage_by_operation`, connected directly to the trigger so that it runs independently of the condition. You can then reference its result in the notification message.
 
-> Do not add token totals from parent workflow spans and child LLM spans unless both contain token attributes. The query deliberately includes only spans with `gen_ai.usage.input_tokens`.
+> Do not add token totals from parent pipeline spans and child LLM spans unless both contain token attributes. The query deliberately includes only spans with `gen_ai.usage.input_tokens`.
 
 ---
 

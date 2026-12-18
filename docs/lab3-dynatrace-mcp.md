@@ -166,12 +166,11 @@ to lowest count.
 Review whether the result includes operations associated with:
 
 - The `/chat` request
-- The RAG workflow
+- The RAG pipeline
 - Intent analysis
-- Document retrieval
+- Document retrieval (including the ChromaDB search)
 - Context generation
 - Response generation
-- ChromaDB vector search
 - LLM calls
 
 Exact automatic span names can vary between instrumentation versions.
@@ -211,10 +210,9 @@ Sort the result by average duration in descending order and show the DQL used.
 Use the result to identify whether most of the observed time is associated with:
 
 - The complete HTTP request
-- The parent RAG workflow
+- The parent RAG pipeline
 - An LLM call
 - Document retrieval
-- Vector search
 - Another operation
 
 > Parent and child spans can overlap. Do not add the durations of every span and treat the result as total request time.
@@ -227,7 +225,7 @@ If you generated both request types in Lab 1, enter:
 Use Dynatrace MCP to compare recent traces for
 ai-chat-service-{YOUR_ATTENDEE_ID}.
 
-Identify one request that includes the rag_chat_pipeline workflow and one
+Identify one request that includes the rag_chat_pipeline span and one
 request that does not. Compare their span structure and duration.
 
 State clearly if the available telemetry is insufficient for the comparison.
