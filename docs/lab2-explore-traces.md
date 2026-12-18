@@ -77,6 +77,8 @@ The explorer view provides an overview of traffic, latency, errors, token usage,
 
 The **Token usage**, **Average request duration** and **Overall cost** tiles read the metrics `gen_ai.client.token.usage` and `gen_ai.client.operation.duration`. Your OpenTelemetry Collector derives them from the model-call spans, so they can appear a minute or so after your traces.
 
+The **Overall cost** tile is a rough estimate: it applies one generic rate, about $15 per million tokens, to every model and to input and output tokens alike. The workshop's Bedrock models cost far less, so the tile shows a much higher figure than the estimate you calculate in Step 9 from each model's own price. For these models, trust the Step 9 figure.
+
 ---
 
 ## Step 3: Explore Prompt and Trace Data
