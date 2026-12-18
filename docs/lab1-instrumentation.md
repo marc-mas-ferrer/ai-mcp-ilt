@@ -27,7 +27,7 @@ By the end of this lab, you will be able to:
 - Run an OpenTelemetry Collector that forwards traces and metrics to Dynatrace
 - Explain what the Collector adds to the data before Dynatrace receives it
 - Generate traces from RAG and direct LLM requests
-- Verify that the application is exporting telemetry successfully
+- Confirm that your traces arrive in Dynatrace
 
 > **Seen an earlier version of this workshop?** It used OpenLLMetry (the Traceloop SDK). Dynatrace ends support for OpenLLMetry on January 31, 2027 and recommends OpenInference instead. See the [end-of-support notice](https://docs.dynatrace.com/latest/news/end-of-life-announcements#openllmetry).
 
@@ -53,7 +53,7 @@ openinference-instrumentation==0.1.86
 openinference-instrumentation-langchain==0.1.93
 ```
 
-Save the file.
+Codespaces saves the file automatically.
 
 > **Leave the other packages alone.** The OpenTelemetry packages above this section are already enabled, because they power the log export that is running today. Do not comment them out, change their versions, or add extra OpenTelemetry packages. Use the versions already written in the file.
 
@@ -89,7 +89,7 @@ The Collector runs in its own terminal, next to the application.
 
 ### 2.1 Open a second terminal
 
-Select **Terminal → New Terminal**. Use this new terminal only for the Collector.
+Select the **+** button in the terminal panel. Use this new terminal only for the Collector.
 
 ### 2.2 Start the Collector
 
@@ -116,10 +116,10 @@ You should see:
 ==============================================================
 ```
 
-followed by several lines of Collector log output, one per line in JSON. The Collector is ready when a line contains:
+followed by a few lines of Collector log output, each with a time, a level and a message. The Collector is ready when this line appears:
 
 ```text
-"msg":"Everything is ready. Begin running and processing data."
+12:01:06 INFO  Everything is ready. Begin running and processing data.
 ```
 
 **Leave this terminal open** for the rest of the workshop. If you close it, the Collector stops and your traces stop reaching Dynatrace.
@@ -173,7 +173,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 ATTENDEE_ID = os.getenv("ATTENDEE_ID", "workshop-attendee")
 SERVICE_NAME = f"ai-chat-service-{ATTENDEE_ID}"
 
-# The OpenTelemetry Collector that you started in Step 2
+# The OpenTelemetry Collector (started with: bash collector/run.sh)
 COLLECTOR_ENDPOINT = "http://localhost:4318"
 
 # Record the gen_ai.* attributes that Dynatrace AI Observability reads
@@ -200,7 +200,7 @@ print(f"   Service: {SERVICE_NAME}")
 print(f"   Sending spans to the Collector at {COLLECTOR_ENDPOINT}")
 ```
 
-Save `app/main.py`.
+Codespaces saves the file automatically.
 
 > **Position matters.** Add this code where the marker was, which is after `load_dotenv()` has run. Do not move it to the very top of the file, or the environment configuration will not be loaded yet.
 
@@ -335,18 +335,26 @@ The two questions you just asked in both modes, **Explain Grail and DQL** and **
 
 > **You will not see an embedding-model span.** Retrieval vectors are generated in-process by a local hashing function, so there is no call to a hosted embedding service and no embedding token cost. You will still see a `retrieve_documents` span, which records the question and the sections that ChromaDB returned.
 
-> **Tip:** Automatic span names and attributes can vary between instrumentation versions. In Lab 2, identify spans by their position and purpose rather than by one exact name.
-
 ---
 
 ## Step 7: Check for Export Errors
 
 Neither terminal prints a message for every successful export, so the useful check is the absence of repeated errors.
 
-- **The Collector terminal** shows problems between the Collector and Dynatrace. Look for lines with `"level":"error"`, for example `Exporting failed` with `401`, `403` or `404`.
+- **The Collector terminal** shows problems between the Collector and Dynatrace. Look for `ERROR` lines, for example `Exporting failed` with `HTTP Status Code 401`, `403` or `404`.
 - **The application terminal** shows problems between the application and the Collector. Look for lines that start with `WARNING opentelemetry` or `ERROR opentelemetry`, such as `Failed to export span batch`.
 
-If neither terminal shows repeated errors, continue to the checkpoint.
+If neither terminal shows repeated errors, continue with Step 8.
+
+---
+
+## Step 8: Confirm Your Data in Dynatrace
+
+1. Open the Dynatrace environment URL provided by your instructor and sign in.
+2. Open **Search**, search for **AI Observability**, and open the app.
+3. Select **Explorer** at the top of the app.
+
+Within a minute or two, `ai-chat-service-{YOUR_ATTENDEE_ID}` should appear under **Service** on the left and in the table. That confirms that your traces travel all the way from the application, through the Collector, to Dynatrace. You explore them in Lab 2.
 
 ---
 
@@ -362,8 +370,9 @@ Work through these before moving on. If every item is true, you are ready for La
 - The Collector is running in its own terminal and printed `Everything is ready`
 - The instrumentation code is in `app/main.py` and `python -m py_compile app/main.py` reports no errors
 - The application prints `OpenInference initialised` with your attendee ID in the service name
-- You generated at least three RAG requests and one request with RAG disabled
+- You generated four RAG requests and two requests with RAG disabled
 - No repeated export errors appear in either terminal
+- `ai-chat-service-{YOUR_ATTENDEE_ID}` appears in the AI Observability Explorer
 
 <div class="checkpoint-actions" markdown="1">
 [Something isn't working](#troubleshooting){: .ws-btn-secondary }
@@ -456,7 +465,13 @@ Open a second terminal and run `bash collector/run.sh`, as in Step 2. Traces fro
 <details markdown="1">
 <summary>401 Unauthorized in the Collector terminal</summary>
 
-The Collector logs `Exporting failed` with `HTTP Status Code 401`. Check:
+The Collector terminal shows a line like this:
+
+```text
+12:03:29 ERROR Exporting failed. Dropping data.  otelcol.component.id=otlp_http/dynatrace  error=... responded with HTTP Status Code 401
+```
+
+Check:
 
 - The value of `DT_API_TOKEN` in `.env`
 - That no spaces or quotation marks surround the token
@@ -503,7 +518,7 @@ Run `python -m py_compile app/main.py` and check that:
 </details>
 
 <details markdown="1">
-<summary>The application works but no traces appear</summary>
+<summary>The application works but no traces appear, or the service is missing from the Explorer</summary>
 
 - Generate several new chat requests.
 - Confirm that the application printed `OpenInference initialised`.
@@ -524,7 +539,7 @@ Look instead for the `retrieve_documents` span and the two chat-model calls.
 </details>
 
 <details markdown="1">
-<summary>More traces appear than expected</summary>
+<summary>More spans appear than expected</summary>
 
 FastAPI instrumentation, LangChain instrumentation and the pipeline decorators each create spans at different levels. In Lab 2, use the parent-child structure to distinguish HTTP spans, chain spans, the retriever span and LLM spans.
 

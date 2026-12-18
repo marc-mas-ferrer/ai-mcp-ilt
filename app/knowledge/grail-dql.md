@@ -25,4 +25,4 @@ fetch logs | filter loglevel == "ERROR" | summarize count(), by:{host.name}
 
 ## DQL syntax rules
 
-In DQL, comparison uses a double equals sign and string values are written in double quotes, for example filter service.name == "checkout". Aggregates in summarize are given a name, as in total_tokens = sum(gen_ai.usage.input_tokens). Grouping is written as by:{field}. Field names that contain dots are written as-is and do not need quoting.
+In DQL, comparison uses a double equals sign and string values are written in double quotes, for example filter service.name == "checkout". Aggregates in summarize are given a name, as in total_tokens = sum(gen_ai.usage.input_tokens). Several aggregates are grouped in braces, as in summarize {requests = count(), total_tokens = sum(gen_ai.usage.input_tokens)}, by:{gen_ai.response.model}. Grouping is written as by:{field}. Field names that contain dots are written as-is and do not need quoting.

@@ -41,17 +41,11 @@ By the end of this lab, you will be able to:
 
 ## Step 1: Access Dynatrace
 
-### 1.1 Open Dynatrace
-
-Open the Dynatrace environment URL provided by your instructor:
+You signed in to Dynatrace in Lab 1, Step 8. If your session has expired, open the Dynatrace environment URL provided by your instructor and sign in again with the credentials you were given:
 
 ```text
 https://YOUR_ENV.apps.dynatrace.com
 ```
-
-### 1.2 Sign in
-
-Use the credentials provided by your instructor.
 
 ---
 
@@ -77,7 +71,7 @@ The explorer view provides an overview of traffic, latency, errors, token usage,
 
 The **Token usage**, **Average request duration** and **Overall cost** tiles read the metrics `gen_ai.client.token.usage` and `gen_ai.client.operation.duration`. Your OpenTelemetry Collector derives them from the model-call spans, so they can appear a minute or so after your traces.
 
-The **Overall cost** tile is a rough estimate: it applies one generic rate, about $15 per million tokens, to every model and to input and output tokens alike. The workshop's Bedrock models cost far less, so the tile shows a much higher figure than the estimate you calculate in Step 9 from each model's own price. For these models, trust the Step 9 figure.
+The app's cost figures are rough estimates. The Explorer's **Overall cost** tile applies one generic rate, about $15 per million tokens, to every model and to input and output tokens alike, and the Overview's **Cost Estimate** uses a generic rate as well. Neither uses the workshop models' own prices, which are far lower, so both show much more than the estimate you calculate in Step 8 from each model's price. For these models, trust the Step 8 figure.
 
 ---
 
@@ -85,31 +79,27 @@ The **Overall cost** tile is a rough estimate: it applies one generic rate, abou
 
 ### 3.1 Explore AI requests
 
-1. Still on **Explorer**, select `ai-chat-service-{YOUR_ATTENDEE_ID}`.
+In the Explorer table, select `ai-chat-service-{YOUR_ATTENDEE_ID}`.
 
-This view provides more detailed information about requests made by your AI service.
+A panel opens with your service's prompts. Each row is one model call, with its duration, model, tokens, input and output.
 
 ![Explore prompts](assets/images/explore_prompts.png)
 
-### 3.2 Open distributed traces
+### 3.2 Open a prompt
 
-Select **View prompt details --> View trace** in the upper-right corner.
+Select **View prompts details** on one of the rows.
+
+The prompt view shows one request: its model calls (**Agentic Trace**), the system prompt, the input with the retrieved reference material, the model's output, and the **Agents Topology**, which connects your service to the models it called and their provider.
 
 ![View prompt details](assets/images/view-prompt.png)
 
-![View traces](assets/images/view-trace.png)
+### 3.3 Open the trace
 
-The Distributed Tracing app opens and displays spans associated with the selected service.
+Select **View trace** in the upper-right corner.
 
-![Span list](assets/images/spans_list.png)
-
-### 3.3 Select a trace
-
-Open a trace associated with the `/chat` endpoint.
+The trace opens in Distributed Tracing and shows every span of the request, from the incoming `POST /chat` to the model calls.
 
 ![Trace detail](assets/images/trace_dive.png)
-
-> The screenshots in this lab were taken with an earlier version of the application. Your model, provider and span names will differ: use the trace structure in Step 4 as the reference.
 
 ---
 
@@ -130,7 +120,7 @@ You need to determine:
 - What response the model produced
 - Which stage contributed the most latency
 
-**Focus on:** Steps 4, 5, and 6.
+**Focus on:** Steps 4 and 5.
 
 </div>
 
@@ -146,7 +136,7 @@ You need to understand:
 - How much the model usage costs
 - Whether token consumption changes over time
 
-**Focus on:** Steps 7, 8, and 9.
+**Focus on:** Steps 6, 7, and 8.
 
 </div>
 
@@ -162,7 +152,6 @@ A RAG request should contain a structure similar to this:
 
 ```text
 POST /chat
-├── error_simulation
 └── rag_chat_pipeline
     ├── analyze_query_intent
     │   └── ChatBedrockViaLiteLLM
@@ -189,13 +178,11 @@ OpenInference marks each of its spans with a kind, in the `openinference.span.ki
 | `RETRIEVER` | A document search | `retrieve_documents` |
 | `LLM` | A model call | `ChatBedrockViaLiteLLM` |
 
-> **About `error_simulation`:** the application wraps a short span around its error-simulation check on every request, so you will see it even when the **Simulate Errors** toggle is off. When the toggle is off it does nothing and completes immediately. You will use it deliberately in a later exercise.
-
 ### 4.2 Examine an LLM span
 
 Open the LLM child span (`ChatBedrockViaLiteLLM`) under `analyze_query_intent` or `generate_response`.
 
-Look for the following attributes when available:
+Look for these attributes:
 
 | Attribute | Description |
 |---|---|
@@ -203,7 +190,6 @@ Look for the following attributes when available:
 | `gen_ai.provider.name` | The provider recorded by the instrumentation: `aws.bedrock` (Amazon Bedrock) |
 | `gen_ai.request.model` | The model alias used for the request |
 | `gen_ai.response.model` | The model alias that answered. OpenInference does not record it, so your Collector copies it from `gen_ai.request.model` |
-| `gen_ai.request.temperature` | The temperature the application requested. The gateway forwards it to the Nova models but not to Claude Haiku 5.5, which accepts only its default temperature |
 | `gen_ai.usage.input_tokens` | Number of input tokens processed |
 | `gen_ai.usage.output_tokens` | Number of output tokens generated |
 
@@ -215,7 +201,7 @@ Compare the two LLM spans in one trace. The span under `analyze_query_intent` al
 
 ### 4.3 View prompts and responses
 
-Depending on the active instrumentation and capture settings, the span may contain prompt and completion attributes such as:
+The span also holds the prompt and the answer:
 
 - `gen_ai.input.messages`: the messages sent to the model, each with its role and text
 - `gen_ai.output.messages`: the model's answer
@@ -236,34 +222,24 @@ Compare the short intent-classification call with the final response-generation 
 
 <div class="persona-section developer" markdown="1">
 
-## Step 5: Understand Local Retrieval
+## Step 5: Analyse Retrieval
 
-The application converts each question into a vector inside the Codespace, using a deterministic hashing function rather than a trained embedding model. Nothing is sent to LiteLLM or Amazon Bedrock for this step.
+The application converts each question into a vector inside the Codespace, using a deterministic hashing function rather than a trained embedding model, then searches ChromaDB with it. Nothing is sent to LiteLLM or Amazon Bedrock for this step.
 
-### 5.1 Examine document retrieval
+### 5.1 Find the retriever span
 
-Locate the `retrieve_documents` span. This step:
+Locate the `retrieve_documents` span in the trace. Its `openinference.span.kind` is `RETRIEVER`, which marks it as a document search rather than a model call. This one span covers the whole step:
 
 1. Converts the question into a vector locally
 2. Searches the ChromaDB collection
-3. Selects the most relevant document chunks
-4. Returns those chunks to the RAG pipeline
+3. Selects the most relevant knowledge-base sections
+4. Returns those sections to the RAG pipeline
 
-Because vectorisation happens in-process, you should not expect a remote embedding span, hosted-model token attributes, or an embedding cost for this operation. What you can observe is the `retrieve_documents` span, which covers both the vectorisation and the ChromaDB search.
+Because vectorisation happens in-process, there is no remote embedding span, no hosted-model token attributes, and no embedding cost.
 
 > In a production RAG system this step would normally call a trained embedding model, and that call would appear as its own span with its own token usage and latency. The workshop uses a local function so that every attendee gets identical, repeatable retrieval without an extra dependency.
 
-</div>
-
-<div class="persona-section developer" markdown="1">
-
-## Step 6: Analyse Vector Search
-
-### 6.1 Find the retriever span
-
-Open the `retrieve_documents` span again. Its `openinference.span.kind` is `RETRIEVER`, which marks it as a document search rather than a model call.
-
-### 6.2 Examine the vector search
+### 5.2 Examine the retrieved sections
 
 Look for these attributes:
 
@@ -281,9 +257,9 @@ The RAG application is configured to find the knowledge-base section that best m
 Consider:
 
 - How long does retrieval take compared with the LLM calls?
-- How many document chunks are returned?
-- Do the returned sources appear relevant to the original question?
-- Would changing the number of retrieved chunks improve the response or only increase the prompt size?
+- How many sections are returned?
+- Do the returned sections appear relevant to the original question?
+- Would changing the number of retrieved sections improve the response or only increase the prompt size?
 
 </div>
 
@@ -291,7 +267,7 @@ Consider:
 
 <div class="persona-section sre" markdown="1">
 
-## Step 7: Analyse Token Utilisation
+## Step 6: Analyse Token Utilisation
 
 The workshop models have these limits (the same values are in the lookup table below):
 
@@ -301,14 +277,29 @@ The workshop models have these limits (the same values are in the lookup table b
 | `amazon-nova-lite` | 300,000 | 10,000 |
 | `claude-haiku-5-5` | 1,000,000 | 128,000 |
 
-### 7.1 Create a Notebook
+### 6.1 Create a Notebook
 
 1. Open **Notebooks**.
-2. Select **+ Notebook**.
-3. Name the Notebook `AI Observability - {YOUR_ATTENDEE_ID}`.
-4. Add a separate DQL section for each query in this lab.
+2. Select **New notebook**.
+3. Open the menu next to the notebook title, select **Rename**, and name it `AI Observability - {YOUR_ATTENDEE_ID}`.
+4. For each query in this lab, select **New section**, choose **DQL**, paste the query, and select **Run**.
 
-### 7.2 Inspect the model-limit lookup table
+### 6.2 Confirm which model served the requests
+
+```dql
+// Which model identifier do the LLM spans record?
+fetch spans
+| filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
+| filter isNotNull(gen_ai.response.model)
+| summarize request_count = count(), by: {gen_ai.response.model}
+| sort request_count desc
+```
+
+Expect one row per model that served a request. With **Use Knowledge Base (RAG)** on, `amazon-nova-micro` always appears, because it runs the intent step, together with the model you selected for the answers (`amazon-nova-lite` unless you changed the dropdown). With RAG off there is no intent step, so only the selected model appears. If you selected `amazon-nova-micro`, you see a single row. The query is worth keeping, because in a real environment it shows at once when a new model, or an unexpected fallback, starts serving traffic. The lookup tables in the next steps use this same identifier to find limits and prices.
+
+> **Try it:** pick a different model in the chat UI's **Model** dropdown, ask the same question, and run the query again. If you pick `claude-haiku-5-5`, a new row appears. If you pick `amazon-nova-micro`, no new row appears because Micro is already there from the intent step; only its request count goes up.
+
+### 6.3 Inspect the model-limit lookup table
 
 The instructor has uploaded a lookup table containing the model limits used by this workshop. Run:
 
@@ -316,22 +307,22 @@ The instructor has uploaded a lookup table containing the model limits used by t
 load "/lookups/ai/llm/model-max-tokens"
 ```
 
-The result should contain the model identifiers and their maximum input and output token values. The lookup is keyed on the model alias, the identifier your spans actually record (for example `amazon-nova-lite`).
+The result should contain the model identifiers and their maximum input and output token values. The lookup is keyed on the model alias, the identifier your spans record.
 
-### 7.3 Compare average token usage with model limits
+### 6.4 Compare average token usage with model limits
 
 ```dql
 // Compare average token usage with the model limits
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize
+| summarize {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
     avg_input_tokens = avg(gen_ai.usage.input_tokens),
     avg_output_tokens = avg(gen_ai.usage.output_tokens),
-    request_count = count(),
-    by: {gen_ai.response.model}
+    request_count = count()
+  }, by: {gen_ai.response.model}
 | fieldsAdd total_tokens = total_input_tokens + total_output_tokens
 | lookup [load "/lookups/ai/llm/model-max-tokens"],
     sourceField:gen_ai.response.model,
@@ -360,34 +351,17 @@ This query:
 
 <div class="persona-section sre" markdown="1">
 
-## Step 8: Use Notebooks for AI Analysis
-
-### 8.1 Confirm which model served the requests
-
-```dql
-// Which model identifier do the LLM spans record?
-fetch spans
-| filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
-| filter isNotNull(gen_ai.response.model)
-| summarize request_count = count(), by: {gen_ai.response.model}
-| sort request_count desc
-```
-
-Expect one row per model that served a request. With **Use Knowledge Base (RAG)** on, `amazon-nova-micro` always appears, because it runs the intent step, together with the model you selected for the answers (`amazon-nova-lite` unless you changed the dropdown). With RAG off there is no intent step, so only the selected model appears. If you selected `amazon-nova-micro`, you see a single row. The query is worth keeping, because in a real environment it shows at once when a new model, or an unexpected fallback, starts serving traffic. The lookup tables in the next steps use this same identifier to find limits and prices.
-
-> **Try it:** pick a different model in the chat UI's **Model** dropdown, ask the same question, and run the query again. If you pick `claude-haiku-5-5`, a new row appears. If you pick `amazon-nova-micro`, no new row appears because Micro is already there from the intent step; only its request count goes up.
-
-### 8.2 Average response time by operation
+## Step 7: Find the Slowest Operations
 
 ```dql
 // Average response time by operation
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
-| summarize avg_duration = avg(duration), request_count = count(), by: {span.name}
+| summarize {avg_duration = avg(duration), request_count = count()}, by: {span.name}
 | sort avg_duration desc
 ```
 
-Try changing the visualisation to **Categorical**. Look for the operations with the highest average duration.
+To compare the operations visually, select **Options** on the section and, under **Visualization**, choose **Categorical**. Look for the operations with the highest average duration.
 
 > Not every span represents an LLM request. The result can include HTTP, chain, retriever, and LLM spans.
 
@@ -395,9 +369,9 @@ Try changing the visualisation to **Categorical**. Look for the operations with 
 
 <div class="persona-section sre" markdown="1">
 
-## Step 9: Analyse Token Economics
+## Step 8: Analyse Token Economics
 
-### 9.1 Inspect the pricing lookup table
+### 8.1 Inspect the pricing lookup table
 
 The workshop uses three Amazon Bedrock models through LiteLLM. Rather than hardcoding prices into every query, the current pricing is maintained in a Grail lookup table.
 
@@ -413,19 +387,19 @@ At the time of writing, Amazon Nova Micro costs $0.035 per million input tokens 
 
 Local vectorisation has no hosted-model token cost.
 
-### 9.2 Calculate estimated token cost
+### 8.2 Calculate estimated token cost
 
 ```dql
 // Estimate model cost from aggregated token usage
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize
+| summarize {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
     avg_input_tokens = avg(gen_ai.usage.input_tokens),
-    request_count = count(),
-    by: {gen_ai.response.model}
+    request_count = count()
+  }, by: {gen_ai.response.model}
 | fieldsAdd total_tokens = total_input_tokens + total_output_tokens
 | lookup [load "/lookups/ai/llm/model-costs"],
     sourceField:gen_ai.response.model,
@@ -449,11 +423,11 @@ The estimated values will be small, because the workshop generates limited traff
 4. Calculate estimated cost
 5. Reuse the query in dashboards or Workflows
 
-You will reuse this exact pattern in Lab 4, inside a workflow that runs it on a schedule.
+Lab 4 uses this pattern in a workflow that runs on a schedule.
 
 > **Tip:** A high average input-token count usually indicates a large system prompt, a large retrieved context, or both.
 
-### 9.3 Identify the largest prompts
+### 8.3 Identify the largest prompts
 
 ```dql
 // Find the LLM spans with the highest input-token usage
@@ -477,25 +451,35 @@ Possible optimisation approaches include:
 - Removing instructions that do not affect the response
 - Applying output-length guidance to the prompt
 
-### 9.4 Analyse token usage over time
+### 8.4 Analyse token usage over time
 
 ```dql
 // Token usage trend during the workshop
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| makeTimeseries
+| makeTimeseries {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
-    request_count = count(),
-    interval: 1m
+    request_count = count()
+  }, interval: 1m
 ```
 
 Use a line chart to compare input-token volume, output-token volume and request volume.
 
 Look for periods where token usage increases more quickly than the number of requests.
 
-### 9.5 What to do with token data
+The same trend is also available from the `gen_ai.client.token.usage` metric that your Collector derives from the spans. A metric query reads pre-aggregated data instead of scanning spans, which makes it the cheaper choice for dashboards and alerts:
+
+```dql
+// Token usage trend from the metric, split into input and output tokens
+timeseries tokens = sum(gen_ai.client.token.usage),
+    by: {gen_ai.token.type},
+    filter: service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}",
+    interval: 1m
+```
+
+### 8.5 What to do with token data
 
 | Finding | Possible explanation | Potential action |
 |---|---|---|
@@ -541,7 +525,7 @@ Tick each item as you confirm it. If every box is checked, you are ready for Lab
 1. Confirm that the service name contains the correct `ATTENDEE_ID`.
 2. Send several new requests through the chat interface.
 3. Confirm that the application is still running.
-4. Confirm that the Collector is still running in its own terminal and shows no `"level":"error"` lines. If you closed it, run `bash collector/run.sh` again.
+4. Confirm that the Collector is still running in its own terminal and shows no `ERROR` lines. If you closed it, run `bash collector/run.sh` again.
 5. Confirm that `DT_ENDPOINT` ends with `/api/v2/otlp`.
 6. Confirm that `DT_API_TOKEN` has the required trace-ingest permission.
 7. Expand the selected time range in Dynatrace.
@@ -602,7 +586,7 @@ Make sure you selected LLM spans. HTTP, chain and retriever spans do not contain
 <details markdown="1">
 <summary>Token usage, duration or cost tiles are empty, but my traces are there</summary>
 
-These tiles read metrics that your Collector derives from the model-call spans. Confirm that the Collector terminal is still open and shows no `"level":"error"` lines, wait a minute, and refresh the page.
+These tiles read metrics that your Collector derives from the model-call spans. Confirm that the Collector terminal is still open and shows no `ERROR` lines, wait a minute, and refresh the page.
 
 Your data is not lost meanwhile: the token counts, models and durations are on the spans, and every DQL query in this lab reads spans, so you can continue.
 

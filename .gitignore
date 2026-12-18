@@ -102,7 +102,6 @@ venv.bak/
 # IDE
 .idea/
 .vscode/*
-!.vscode/mcp.json
 !.vscode/tasks.json
 *.swp
 *.swo

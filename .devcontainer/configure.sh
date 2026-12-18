@@ -167,12 +167,12 @@ if [ "$CONFIGURATION_ERROR" = true ]; then
   exit 1
 fi
 
-echo ""
-echo "Persisting workshop values for new terminal sessions..."
-
+# .env is the only place these values live. The app and the Collector read it
+# directly, so an edit to .env takes effect after a restart. Earlier versions of
+# this script also exported every value from ~/.bashrc, where stale copies
+# overrode later edits to .env; remove any such lines.
 for VARIABLE in "${REQUIRED_VARIABLES[@]}"; do
   sed -i "/^export ${VARIABLE}=/d" "$BASHRC_FILE" 2>/dev/null || true
-  printf 'export %s=%q\n' "$VARIABLE" "${!VARIABLE}" >> "$BASHRC_FILE"
 done
 
 if [ ! -f "$MCP_FILE" ]; then
@@ -194,6 +194,10 @@ else
   echo "ERROR: Authorization header was not found in .mcp.json."
   exit 1
 fi
+
+# .mcp.json is tracked in git and now holds a live token. Tell git to ignore
+# local changes to it, so the token cannot be committed by accident.
+git -C "$REPO_DIR" update-index --skip-worktree .mcp.json 2>/dev/null || true
 
 echo "MCP token configured in the Codespace workspace."
 echo ""

@@ -54,6 +54,9 @@ echo " Leave this terminal open. Press Ctrl+C to stop the Collector."
 echo "=============================================================="
 echo ""
 
-exec "$COLLECTOR" \
+# The Collector logs one JSON object per line; format_logs.py prints each as a
+# short "time LEVEL message" line.
+"$COLLECTOR" \
   --config "$SCRIPT_DIR/config.yaml" \
-  --logging "$SCRIPT_DIR/logging.yaml"
+  --logging "$SCRIPT_DIR/logging.yaml" 2>&1 \
+  | python3 -u "$SCRIPT_DIR/format_logs.py"

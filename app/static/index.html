@@ -204,6 +204,7 @@
             flex: 1;
             padding: 30px 24px 20px 24px;
             overflow-y: auto;
+            overflow-x: hidden;
             display: flex;
             flex-direction: column;
             gap: 24px;
@@ -280,6 +281,17 @@
             font-size: 0.95rem;
             position: relative;
             z-index: 1;
+            /* Let long code lines scroll inside their block instead of
+               widening the whole conversation */
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .message.error .message-content {
+            background: rgba(239, 68, 68, 0.12);
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            border-radius: 4px 20px 20px 20px;
+            color: #fecaca;
         }
 
         .message.user .message-content {
@@ -1158,10 +1170,11 @@
             } catch (error) {
                 console.error('Error:', error);
                 removeTypingIndicator(loadingId);
+                // Keep failures in the conversation, so they can be found later
                 if (error.name === 'AbortError') {
-                    showToast('Request timed out. Try a simpler question.', 'error');
+                    addMessage('The request timed out after two minutes. Try a simpler question.', 'error');
                 } else {
-                    showToast(`Error: ${error.message}`, 'error');
+                    addMessage(error.message, 'error');
                 }
             } finally {
                 clearTimeout(timeoutId);
@@ -1181,7 +1194,7 @@
             const messageDiv = document.createElement('div');
             messageDiv.className = `message ${type}`;
 
-            const avatar = type === 'user' ? '👤' : '🤖';
+            const avatar = type === 'user' ? '👤' : (type === 'error' ? '⚠️' : '🤖');
             
             // Assistant answers are labelled by how they were produced: with
             // knowledge-base sources, or from the model's own knowledge only.
@@ -1206,10 +1219,12 @@
                 `;
             }
 
-            // Render markdown for assistant messages, escape for user messages
+            // Render markdown for assistant messages, escape everything else
             let renderedContent;
             if (type === 'assistant') {
                 renderedContent = marked.parse(content);
+            } else if (type === 'error') {
+                renderedContent = `<p><strong>Request failed</strong></p><p>${escapeHtml(content)}</p>`;
             } else {
                 renderedContent = `<p>${escapeHtml(content)}</p>`;
             }

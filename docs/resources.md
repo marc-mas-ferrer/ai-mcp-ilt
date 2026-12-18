@@ -123,11 +123,6 @@ python app/main.py
 
 # Validate the application syntax
 python -m py_compile app/main.py
-
-# Validate the shell scripts
-bash -n .devcontainer/setup.sh
-bash -n .devcontainer/configure.sh
-bash -n collector/run.sh
 ```
 
 After running `configure.sh`, reload VS Code with **Developer: Reload Window**.
@@ -158,7 +153,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 ATTENDEE_ID = os.getenv("ATTENDEE_ID", "workshop-attendee")
 SERVICE_NAME = f"ai-chat-service-{ATTENDEE_ID}"
 
-# The OpenTelemetry Collector that you started in Step 2
+# The OpenTelemetry Collector (started with: bash collector/run.sh)
 COLLECTOR_ENDPOINT = "http://localhost:4318"
 
 # Record the gen_ai.* attributes that Dynatrace AI Observability reads
@@ -298,13 +293,13 @@ fetch spans
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize
+| summarize {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
     avg_input_tokens = avg(gen_ai.usage.input_tokens),
     avg_output_tokens = avg(gen_ai.usage.output_tokens),
-    request_count = count(),
-    by: {gen_ai.response.model}
+    request_count = count()
+  }, by: {gen_ai.response.model}
 | fieldsAdd total_tokens = total_input_tokens + total_output_tokens
 | sort total_tokens desc
 ```
@@ -315,13 +310,13 @@ fetch spans
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize
+| summarize {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
     avg_input_tokens = avg(gen_ai.usage.input_tokens),
     avg_output_tokens = avg(gen_ai.usage.output_tokens),
-    request_count = count(),
-    by: {gen_ai.response.model}
+    request_count = count()
+  }, by: {gen_ai.response.model}
 | fieldsAdd total_tokens = total_input_tokens + total_output_tokens
 | lookup [load "/lookups/ai/llm/model-max-tokens"],
     sourceField:gen_ai.response.model,
@@ -342,11 +337,11 @@ fetch spans
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize
+| summarize {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
-    request_count = count(),
-    by: {gen_ai.response.model}
+    request_count = count()
+  }, by: {gen_ai.response.model}
 | fieldsAdd total_tokens = total_input_tokens + total_output_tokens
 | lookup [load "/lookups/ai/llm/model-costs"],
     sourceField:gen_ai.response.model,
@@ -368,13 +363,13 @@ fetch spans
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.response.model)
-| summarize
+| summarize {
     request_count = count(),
     avg_duration = avg(duration),
     p50_duration = percentile(duration, 50),
     p95_duration = percentile(duration, 95),
-    max_duration = max(duration),
-    by: {span.name, gen_ai.response.model}
+    max_duration = max(duration)
+  }, by: {span.name, gen_ai.response.model}
 | sort avg_duration desc
 ```
 
@@ -396,11 +391,11 @@ fetch spans
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| makeTimeseries
+| makeTimeseries {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
-    request_count = count(),
-    interval: 1m
+    request_count = count()
+  }, interval: 1m
 ```
 
 ### Simulated error logs
@@ -428,16 +423,18 @@ fetch logs
 
 The application selects one of these at random on each request while **Simulate Errors** is enabled:
 
-| Error code | Simulated condition |
-|---|---|
-| `EMB_NULL_VECTOR` | Local vectorisation returned a null vector |
-| `EMB_DIMENSION_MISMATCH` | Vector dimension mismatch, 384 expected and 0 received |
-| `CHROMA_COLLECTION_ERR` | ChromaDB collection not found or corrupted |
-| `LLM_MALFORMED_RESPONSE` | The LLM gateway returned a malformed response |
-| `CTX_WINDOW_EXCEEDED` | The request exceeded the simulated context limit |
-| `DOC_NO_MATCHES` | Vector search returned no relevant documents |
-| `RAG_CHAIN_TIMEOUT` | The RAG pipeline exceeded the simulated timeout |
-| `CONTENT_FILTER_BLOCK` | The response was blocked by a simulated policy check |
+| Error code | Simulated condition | Step that fails (`error.stage`) |
+|---|---|---|
+| `EMB_NULL_VECTOR` | Local vectorisation returned a null vector | `retrieve_documents` |
+| `EMB_DIMENSION_MISMATCH` | Vector dimension mismatch, 384 expected and 0 received | `retrieve_documents` |
+| `CHROMA_COLLECTION_ERR` | ChromaDB collection not found or corrupted | `retrieve_documents` |
+| `DOC_NO_MATCHES` | Vector search returned no relevant documents | `retrieve_documents` |
+| `RAG_CHAIN_TIMEOUT` | The RAG pipeline exceeded the simulated timeout | `rag_chat_pipeline` |
+| `LLM_MALFORMED_RESPONSE` | The LLM gateway returned a malformed response | `generate_response` |
+| `CTX_WINDOW_EXCEEDED` | The request exceeded the simulated context limit | `generate_response` |
+| `CONTENT_FILTER_BLOCK` | The response was blocked by a simulated policy check | `generate_response` |
+
+With RAG disabled, only the last three can occur, with `error.stage` set to `direct_model_call`.
 
 ---
 
@@ -473,7 +470,9 @@ The MCP server tools each require their own scopes. The Data Analysis Agent need
 
 ## Verification Commands
 
-### Confirm required variables without printing secrets
+### Confirm the values in .env without printing secrets
+
+The application and the Collector read `.env` directly. This checks that every value is filled in:
 
 ```bash
 for variable in \
@@ -485,7 +484,7 @@ for variable in \
   DT_API_TOKEN \
   DT_MCP_BEARER_TOKEN
 do
-  if [ -n "${!variable}" ]; then
+  if grep -Eq "^${variable}=.+" .env && ! grep -q "^${variable}=PASTE_HERE" .env; then
     echo "OK: $variable is configured"
   else
     echo "MISSING: $variable"
@@ -535,11 +534,11 @@ Check that `LLM_BASE_URL` ends with `/v1`, `LLM_API_KEY` matches the instructor-
 
 For this workshop setup, this usually means the supplied `LLM_API_KEY` does not match the gateway key.
 
-Copy the key again, save `.env`, rerun `configure.sh --attendee-id=YOUR_WORKSHOP_ID`, and restart the application.
+Copy the key again into `.env` and restart the application. It reads `.env` each time it starts.
 
 ### No traces appear
 
-Traces only appear after Lab 1. Check that both `openinference` packages are installed, the application printed `OpenInference initialised` at startup, the Collector is running in its own terminal without `"level":"error"` lines, `DT_ENDPOINT` ends with `/api/v2/otlp`, the application processed recent requests, and the Dynatrace timeframe includes them.
+Traces only appear after Lab 1. Check that both `openinference` packages are installed, the application printed `OpenInference initialised` at startup, the Collector is running in its own terminal without `ERROR` lines, `DT_ENDPOINT` ends with `/api/v2/otlp`, the application processed recent requests, and the Dynatrace timeframe includes them.
 
 Logs arrive before Lab 1, because log export is configured in the repository. Spans, including the HTTP spans, do not: they need the tracer provider and the Collector that you add in Lab 1.
 
@@ -584,7 +583,7 @@ The workshop covers one instrumentation path and one automation pattern. These a
 
 ### dtctl, the Dynatrace CLI
 
-[dtctl](https://github.com/dynatrace-oss/dtctl) is the open-source, kubectl-style CLI for the Dynatrace platform, built for both engineers and AI agents. It is directly relevant to what you built in this workshop: it manages lookup tables, workflows, dashboards, notebooks and DQL queries from the terminal.
+[dtctl](https://github.com/Dynatrace/dtctl) is the open-source, kubectl-style CLI for the Dynatrace platform, built for both engineers and AI agents. It is directly relevant to what you built in this workshop: it manages lookup tables, workflows, dashboards, notebooks and DQL queries from the terminal.
 
 ```bash
 brew install dynatrace-oss/tap/dtctl
@@ -599,9 +598,9 @@ dtctl apply -f workflow.yaml
 dtctl exec copilot nl2dql "error logs from last hour"
 ```
 
-The `apply` command is idempotent, so you can keep workflow and dashboard definitions in version control and push changes from CI/CD. That turns the Lab 4 workflow into something reviewable in a pull request rather than clicked together in a UI. See the [Quick Start guide](https://dynatrace-oss.github.io/dtctl/docs/quick-start/).
+The `apply` command is idempotent, so you can keep workflow and dashboard definitions in version control and push changes from CI/CD. That turns the Lab 4 workflow into something reviewable in a pull request rather than clicked together in a UI. See the [Quick Start guide](https://github.com/Dynatrace/dtctl/blob/main/docs/QUICK_START.md).
 
-> dtctl is a community-supported open-source project, not an officially supported Dynatrace product.
+> dtctl is under active development: some commands and flags are still marked experimental.
 
 ### Zero-code AI observability with OneAgent
 

@@ -124,7 +124,7 @@ So one RAG request produces **two** chat-model calls. With RAG disabled, the req
 
 The UI has a **Simulate Errors** toggle. When enabled, the service always raises a simulated failure, chosen at random from a set of realistic RAG scenarios such as a null vector, a missing Chroma collection, a malformed gateway response, an exceeded context window, an empty retrieval result, a chain timeout, a content-filter block, or a vector-dimension mismatch.
 
-Each simulated failure writes a structured error log with an error code and stage, flushes the log to Dynatrace, and returns HTTP 500. This gives attendees real failure data to investigate.
+Each failure is raised inside the pipeline step it imitates: retrieval errors in `retrieve_documents`, model-call errors in `generate_response`, and the chain timeout in `rag_chat_pipeline`. That step's span is marked as failed, and the structured error log (`error.code`, `error.message`, `error.stage`, `error.simulated`) carries the step's trace and span ID. The log is flushed to Dynatrace, the request returns HTTP 500, and the chat shows a red "Request failed" message. With RAG disabled, only the model-call errors occur. This gives attendees real failure data to investigate, down to the failing span.
 
 ### Chat UI
 
@@ -196,7 +196,7 @@ Do not commit `.env`.
 
    The Workshop ID is lower-cased and must be 2-31 characters of lowercase letters, numbers and hyphens. Email addresses are rejected.
 
-   The script writes the ID into `.env`, verifies that every required variable is present and not still `PASTE_HERE`, checks that `LLM_BASE_URL` ends with `/v1`, and that `DT_ENDPOINT` ends with `/api/v2/otlp`, warns about unexpected token prefixes, exports the values into `~/.bashrc` for future terminals, and configures the authorization header in the workspace copy of `.mcp.json`. Secret values are validated but never printed.
+   The script writes the ID into `.env`, verifies that every required variable is present and not still `PASTE_HERE`, checks that `LLM_BASE_URL` ends with `/v1`, and that `DT_ENDPOINT` ends with `/api/v2/otlp`, warns about unexpected token prefixes, and configures the authorization header in the workspace copy of `.mcp.json`, which it then marks as skip-worktree so the token cannot be committed. Secret values are validated but never printed. `.env` stays the only copy of the values: the application loads it with `override=True` and `collector/run.sh` reads it, so an edit to `.env` takes effect after a restart. (Earlier versions also exported the values from `~/.bashrc`; the script now removes those lines.)
 
 5. **Reload VS Code** with *Developer: Reload Window*, so Copilot and the MCP client pick up the new configuration.
 
@@ -243,6 +243,8 @@ So your gateway must publish the model aliases listed in Lab 0 (for example `ama
 
 Attendees choose their own Workshop ID, so nothing per-attendee needs preparing.
 
+Attendees create a notebook named `AI Observability - <ID>` and a workflow draft named `AI Usage Monitor - <ID>` in the shared tenant. Lab 4 keeps the workflow a draft, so it never runs on its schedule, but both remain until removed. Remove them after each session, for example with the instructor's attendee cleanup workflow.
+
 Rotate the gateway key and the Dynatrace tokens after each session, and prefer a dedicated playground tenant.
 
 > The workshop access token (`DT_API_TOKEN`) must allow trace, metric and log ingestion: `openTelemetryTrace.ingest`, `metrics.ingest` and `logs.ingest`. Gateway deployment and the Lab 4 Grail pricing lookup are not visible from this repository. Keep those in the instructor guide.
@@ -267,6 +269,7 @@ collector/
   config.yaml           OpenTelemetry Collector configuration used from Lab 1
   install.sh            Downloads the pinned Collector build and checks its checksum
   run.sh                Starts the Collector with the Dynatrace values from .env
+  format_logs.py        Prints the Collector's JSON log lines as short readable lines
 docs/                   Published workshop guide
 ```
 
@@ -274,7 +277,7 @@ docs/                   Published workshop guide
 
 ## Troubleshooting
 
-**No traces in Dynatrace.** Traces appear only after Lab 1. Confirm that both `openinference` packages are uncommented and installed, that the OpenInference setup sits below the marker and after `load_dotenv()`, that the Collector is running in its own terminal (`bash collector/run.sh`) without `"level":"error"` lines, and that `DT_ENDPOINT` ends with `/api/v2/otlp`.
+**No traces in Dynatrace.** Traces appear only after Lab 1. Confirm that both `openinference` packages are uncommented and installed, that the OpenInference setup sits below the marker and after `load_dotenv()`, that the Collector is running in its own terminal (`bash collector/run.sh`) without `ERROR` lines, and that `DT_ENDPOINT` ends with `/api/v2/otlp`.
 
 **Logs but no spans.** Logs arrive before OpenInference is initialised. That is expected before Lab 1.
 

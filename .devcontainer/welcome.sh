@@ -79,7 +79,7 @@ case "$STATUS" in
     echo ""
     echo "  1. Open .env in the VS Code Explorer (repository root)."
     echo "  2. Replace the block between the PASTE markers with the"
-    echo "     instructor credential block, then save the file."
+    echo "     instructor credential block. Codespaces saves it automatically."
     echo "  3. Copy the personalised configure command from Lab 0, Step 3"
     echo "     and run it in this terminal. It looks like:"
     echo ""

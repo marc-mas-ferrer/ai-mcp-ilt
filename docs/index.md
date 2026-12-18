@@ -14,7 +14,7 @@ nav_order: 1
 </section>
 
 <div class="home-stats">
-  <div class="home-stat"><span class="home-stat-value">1.5 – 2 h</span><span class="home-stat-label">Duration</span></div>
+  <div class="home-stat"><span class="home-stat-value">2 – 2.5 h</span><span class="home-stat-label">Duration</span></div>
   <div class="home-stat"><span class="home-stat-value">Intermediate</span><span class="home-stat-label">Level</span></div>
   <div class="home-stat"><span class="home-stat-value">5 labs</span><span class="home-stat-label">Hands-on modules</span></div>
   <div class="home-stat"><span class="home-stat-value">GitHub account</span><span class="home-stat-label">Plus basic Python</span></div>
@@ -46,7 +46,7 @@ nav_order: 1
   <div class="home-tile">
     <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
     <h3>Automate workflows</h3>
-    <p>Build AI cost alerts and daily summaries.</p>
+    <p>Build an AI usage alert with Dynatrace Workflows.</p>
   </div>
 </div>
 
@@ -56,8 +56,8 @@ nav_order: 1
   <li><span class="home-agenda-time">15 min</span><div><a href="lab0-setup">Lab 0: Environment setup</a><p>Configure your GitHub Codespace.</p></div></li>
   <li><span class="home-agenda-time">20 min</span><div><a href="lab1-instrumentation">Lab 1: AI instrumentation</a><p>Add OpenInference and an OpenTelemetry Collector to the sample app.</p></div></li>
   <li><span class="home-agenda-time">30 min</span><div><a href="lab2-explore-traces">Lab 2: Explore traces</a><p>Analyze AI traces in Dynatrace.</p></div></li>
-  <li><span class="home-agenda-time">30 min</span><div><a href="lab3-dynatrace-mcp">Lab 3: Dynatrace MCP</a><p>Use MCP for agentic AI.</p></div></li>
-  <li><span class="home-agenda-time">30 min</span><div><a href="lab4-automation">Lab 4: Workflow automation</a><p>Automate AI cost monitoring.</p></div></li>
+  <li><span class="home-agenda-time">30 min</span><div><a href="lab3-dynatrace-mcp">Lab 3: Dynatrace MCP</a><p>Investigate your service from VS Code with Dynatrace MCP.</p></div></li>
+  <li><span class="home-agenda-time">30 min</span><div><a href="lab4-automation">Lab 4: Workflow automation</a><p>Automate an AI usage alert.</p></div></li>
 </ol>
 
 ## What's included
@@ -65,7 +65,7 @@ nav_order: 1
 <div class="home-grid home-grid-2">
   <div class="home-tile">
     <h3>Pre-configured Codespace</h3>
-    <p>All dependencies installed and ready to run.</p>
+    <p>Python dependencies and the OpenTelemetry Collector installed for you.</p>
   </div>
   <div class="home-tile">
     <h3>Sample RAG/LLM application</h3>

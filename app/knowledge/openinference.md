@@ -14,7 +14,14 @@ The LangChain instrumentor hooks into LangChain's callbacks, so there is little 
 
 ## Setting up OpenInference
 
-Instrumentation is switched on once at startup, after the environment is loaded. Example used in Lab 1:
+Instrumentation is switched on once at startup, after the environment is loaded. Example used in Lab 1, with its exact imports:
+
+from openinference.instrumentation import TraceConfig, TracerProvider
+from openinference.instrumentation.langchain import LangChainInstrumentor
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 trace_config = TraceConfig(enable_genai_semconv=True)
 tracer_provider = TracerProvider(
@@ -27,7 +34,7 @@ tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
 trace.set_tracer_provider(tracer_provider)
 LangChainInstrumentor().instrument(tracer_provider=tracer_provider, config=trace_config)
 
-TraceConfig and TracerProvider come from openinference.instrumentation, and LangChainInstrumentor from openinference.instrumentation.langchain. The app sends its spans to the OpenTelemetry Collector at http://localhost:4318, not to Dynatrace, so it needs no access token. Start the Collector first, in its own terminal, with bash collector/run.sh. Install the packages by uncommenting the two openinference lines in requirements.txt.
+The app sends its spans to the OpenTelemetry Collector at http://localhost:4318, not to Dynatrace, so it needs no access token. Start the Collector first, in its own terminal, with bash collector/run.sh. Install the packages by uncommenting the two openinference lines in requirements.txt.
 
 ## GenAI semantic conventions
 

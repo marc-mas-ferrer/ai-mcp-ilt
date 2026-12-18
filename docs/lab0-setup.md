@@ -15,8 +15,8 @@ In this lab, you will choose a recognisable Workshop ID, launch your GitHub Code
 Before starting, make sure you have:
 
 - A GitHub account with Codespaces access
+- GitHub Copilot enabled on that account. Lab 3 uses Copilot Chat in Agent mode, and each question there counts toward your Copilot plan's requests
 - The workshop credential block provided by your instructor
-- Access to the workshop repository
 - Login access to the Dynatrace workshop environment
 
 ## Set Your Workshop ID
@@ -77,7 +77,7 @@ The setup script automatically creates a guided `.env` file in the repository ro
 
 When setup finishes, the terminal displays a green **SETUP COMPLETED SUCCESSFULLY** banner followed by the next step, and `.env` opens in the editor. If you see a red **SETUP FAILED** message instead, run `bash .devcontainer/setup.sh` again. If it fails a second time, do not continue: your Codespace cannot reliably reach the Python package index. Create a new Codespace from the [Codespace creation page](https://codespaces.new/marc-mas-ferrer/ai-mcp-ilt). If the new one fails too, choose a different **Region** when you create the next one.
 
-If no terminal is visible, open one with **Terminal → New Terminal**. It shows the same result.
+If no terminal is visible, open one with the **+** button in the terminal panel at the bottom of the window. It shows the same result.
 
 Once you see the green banner, continue to Step 2. You will add the credentials to `.env` there.
 
@@ -95,6 +95,8 @@ Your instructor provides one shared credential block containing:
 - The Dynatrace MCP platform token
 
 You do not need to enter the Workshop ID manually in `.env`. The personalised command in Step 3 writes it for you.
+
+> **Sharing your screen?** Stop before you open `.env`. It holds the workshop credentials, and the setup opens it in the editor automatically.
 
 ### 2.1 Open .env
 
@@ -127,7 +129,7 @@ DT_MCP_BEARER_TOKEN=PASTE_HERE
 
 Select the six lines between the markers and paste the instructor block over them. Do not paste over `ATTENDEE_ID=`, which sits above the markers and stays empty.
 
-When you are done, no `PASTE_HERE` value should remain.
+When you are done, no `PASTE_HERE` value should remain. Codespaces saves the file automatically.
 
 ### 2.3 Understand each value
 
@@ -138,17 +140,10 @@ When you are done, no `PASTE_HERE` value should remain.
 | `LLM_API_KEY` | Starts with `sk-workshop-` | Authenticates to the workshop gateway |
 | `LLM_CHAT_MODEL` | `amazon-nova-lite` | LiteLLM alias of the default answer model |
 | `DT_ENDPOINT` | Ends with `/api/v2/otlp` | Dynatrace OTLP ingest endpoint |
-| `DT_API_TOKEN` | Starts with `dt0c01.` | Sends traces and logs to Dynatrace |
+| `DT_API_TOKEN` | Starts with `dt0c01.` | Sends logs, traces and metrics to Dynatrace |
 | `DT_MCP_BEARER_TOKEN` | Starts with `dt0s16.` | Allows GitHub Copilot to use Dynatrace MCP |
 
 > **Important:** Do not add quotation marks. Do not add spaces before or after `=`. Do not share the token values or paste them into Copilot Chat.
-
-### 2.4 Save .env
-
-Save using:
-
-- `Cmd+S` on macOS
-- `Ctrl+S` on Windows or Linux
 
 ---
 
@@ -190,13 +185,19 @@ Dynatrace service name:
 
 The script validates secrets without printing their values.
 
-If configuration is incomplete, return to `.env`, correct the reported fields, save, and run the same personalised command again.
+If configuration is incomplete, return to `.env`, correct the reported fields, and run the same personalised command again.
 
-> **Not every problem stops configuration.** Token format issues are reported as warnings rather than errors, so configuration can complete successfully with a mistyped token. If the application cannot send data to Dynatrace in Step 5, re-check the token values in `.env` first.
+> **Not every problem stops configuration.** Token format issues are reported as warnings rather than errors, so configuration can complete successfully with a mistyped token. If data does not reach Dynatrace later in the workshop, re-check the token values in `.env` first.
 
 ### 3.3 Confirm that .env was updated
 
-Open `.env` again. The first value should now be:
+Check it without opening the file:
+
+```bash
+grep '^ATTENDEE_ID=' .env
+```
+
+Expected result:
 
 ```text
 ATTENDEE_ID={YOUR_ATTENDEE_ID}
@@ -216,7 +217,6 @@ A reload is required so GitHub Copilot and the Dynatrace MCP integration can rea
 - Search for **Developer: Reload Window**.
 - Select the command.
 - Wait until VS Code finishes reloading.
-- Open a new terminal.
 
 The Python application reads `.env` directly, but the VS Code reload is still required for the MCP configuration used in Lab 3.
 
@@ -238,10 +238,11 @@ Expected output includes:
 
 ```text
 OpenTelemetry Logging initialized - sending logs to Dynatrace
-FastAPI instrumented - HTTP endpoints will create trace spans
+FastAPI instrumented - HTTP spans are exported once tracing is set up (Lab 1)
 
-    Attendee ID: {YOUR_ATTENDEE_ID}
-    Service: ai-chat-service-{YOUR_ATTENDEE_ID}
+🚀 AI Chat Service starting
+   Attendee ID: {YOUR_ATTENDEE_ID}
+   Service: ai-chat-service-{YOUR_ATTENDEE_ID}
 
 RAG initialized successfully for attendee: {YOUR_ATTENDEE_ID}
    Vectoriser: local-hashing-384
@@ -254,9 +255,7 @@ RAG initialized successfully for attendee: {YOUR_ATTENDEE_ID}
 Uvicorn running on http://0.0.0.0:8000
 ```
 
-One of these lines is worth noticing now, because it explains what you will and will not see in Dynatrace before Lab 1.
-
-Log export is already configured in this repository, so the application starts sending logs to Dynatrace immediately. What is missing is the AI-specific telemetry: prompts, completions, token usage and the RAG pipeline structure. You add that in Lab 1.
+The first two lines explain what reaches Dynatrace before Lab 1. Log export is already configured in this repository, so the application sends its logs immediately. Traces do not arrive yet: neither the HTTP spans nor the AI telemetry (prompts, completions, token usage and the RAG pipeline structure). You set that up in Lab 1.
 
 The workshop uses:
 
@@ -325,7 +324,7 @@ Work through these before moving on. If every item is true, you are ready for La
 - You selected a recognisable Workshop ID in the guide sidebar
 - `.env` contains the instructor values, with no `PASTE_HERE` remaining
 - `configure.sh` reported `CONFIGURATION COMPLETE` and `.env` now contains your Workshop ID
-- You ran **Developer: Reload Window** and opened a new terminal
+- You ran **Developer: Reload Window**
 - The application starts and the RAG index initialises without an external model download
 - Chat works with RAG enabled and disabled, and port 8000 is still **Private**
 
@@ -367,7 +366,7 @@ bash .devcontainer/configure.sh --attendee-id={YOUR_ATTENDEE_ID}
 <details markdown="1">
 <summary>configure.sh reports PASTE_HERE</summary>
 
-Open `.env` and replace the remaining placeholder lines with the instructor credential block. Save the file and rerun the same personalised command.
+Open `.env` and replace the remaining placeholder lines with the instructor credential block, then rerun the same personalised command.
 
 </details>
 
@@ -420,12 +419,10 @@ A warning means the value may have been copied incorrectly. Configuration still 
 
 This usually means `LLM_API_KEY` does not match the current LiteLLM gateway key.
 
-- Copy the key again from the instructor credential block.
+- Copy the key again from the instructor credential block into `.env`.
 - Check for missing or additional characters.
 - Do not add quotes.
-- Save `.env`.
-- Rerun the personalised configuration command.
-- Restart the application.
+- Restart the application: press **Ctrl+C**, then run `python app/main.py` again. It reads `.env` each time it starts.
 
 </details>
 
@@ -456,8 +453,11 @@ The application stops on purpose if retrieval cannot be initialised, rather than
 <summary>Environment values are missing after configuration</summary>
 
 - Confirm that `configure.sh` displayed `CONFIGURATION COMPLETE`.
-- Run **Developer: Reload Window**.
-- Open a new terminal.
+- Confirm that no placeholder is left. This command should print `0`:
+
+```bash
+grep -c PASTE_HERE .env
+```
 
 </details>
 

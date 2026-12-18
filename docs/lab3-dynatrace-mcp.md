@@ -77,9 +77,10 @@ You do not need to verify the file by hand. The next step confirms the connectio
 
 ### 1.1 Open GitHub Copilot Chat
 
-Open GitHub Copilot Chat from the VS Code toolbar.
+Copilot Chat is the **Chat** panel on the right of the Codespace. If it is closed, open it with the chat icon at the top of the window.
 
-If your Copilot interface provides an agent-mode selector, switch to **Agent** mode so that Copilot can use MCP tools.
+1. Under the chat box, set the mode to **Agent**, so that Copilot can use MCP tools.
+2. Select **Configure Tools** (the tools icon in the chat box). The list includes **Dynatrace-MCP** and its tools. Make sure they are enabled.
 
 ### 1.2 Run a simple test
 
@@ -89,11 +90,11 @@ Enter:
 Use Dynatrace MCP to list the services with telemetry in the last hour.
 ```
 
-When Copilot asks permission to run a Dynatrace MCP tool, review the proposed action and allow it. The tool call appears in the chat response, and that is your confirmation that MCP is connected.
+Copilot asks permission before each Dynatrace MCP tool call, and one question usually needs two or three calls: one or two to write the DQL, then one to run it. Review each proposed action and select **Allow Once**, or open the arrow next to it to allow the tool for the rest of the session. The tool calls appear in the chat response, and that is your confirmation that MCP is connected.
 
-A successful response should contain data retrieved from the workshop environment.
+A successful response should contain data retrieved from the workshop environment. The answer can take up to a minute.
 
-> If `@dynatrace` is recognised in your Copilot version, you may use it. If it is not recognised, use Agent mode and explicitly write "Use Dynatrace MCP".
+> Each question in this lab runs several tool calls and counts toward your GitHub Copilot plan's requests.
 
 ### 1.3 Scope the investigation to your service
 
@@ -173,8 +174,6 @@ Review whether the result includes operations associated with:
 - Response generation
 - LLM calls
 
-Exact automatic span names can vary between instrumentation versions.
-
 ### 2.2 Analyse token usage
 
 Enter:
@@ -243,24 +242,25 @@ This investigation should show that a RAG request contains more processing stage
 
 Return to the AI Chat interface.
 
-1. Enable **Simulate Errors**.
-2. Send four or five messages.
-3. Disable the toggle when finished.
+1. Make sure **Use Knowledge Base (RAG)** is enabled.
+2. Enable **Simulate Errors**.
+3. Send four or five messages.
+4. Disable the toggle when finished.
 
-Every request fails while the toggle is enabled, so a handful of messages is enough. The application picks one of the following scenarios at random each time:
+Every request fails while the toggle is enabled, so a handful of messages is enough. Each failed request appears in the chat as a red **Request failed** message. The application picks one of the following scenarios at random each time, and raises it inside the pipeline step it imitates, so that step's span is marked as failed in the trace:
 
-| Error code | Simulated condition |
-|---|---|
-| `EMB_NULL_VECTOR` | Local vectorisation returned a null vector |
-| `EMB_DIMENSION_MISMATCH` | Vector dimension mismatch, 384 expected and 0 received |
-| `CHROMA_COLLECTION_ERR` | ChromaDB collection not found or corrupted |
-| `LLM_MALFORMED_RESPONSE` | The LLM gateway returned a malformed response |
-| `CTX_WINDOW_EXCEEDED` | The request exceeded the simulated context limit |
-| `DOC_NO_MATCHES` | Vector search returned no relevant documents |
-| `RAG_CHAIN_TIMEOUT` | The RAG pipeline exceeded the simulated timeout |
-| `CONTENT_FILTER_BLOCK` | The response was blocked by a simulated policy check |
+| Error code | Simulated condition | Step that fails |
+|---|---|---|
+| `EMB_NULL_VECTOR` | Local vectorisation returned a null vector | `retrieve_documents` |
+| `EMB_DIMENSION_MISMATCH` | Vector dimension mismatch, 384 expected and 0 received | `retrieve_documents` |
+| `CHROMA_COLLECTION_ERR` | ChromaDB collection not found or corrupted | `retrieve_documents` |
+| `DOC_NO_MATCHES` | Vector search returned no relevant documents | `retrieve_documents` |
+| `RAG_CHAIN_TIMEOUT` | The RAG pipeline exceeded the simulated timeout | `rag_chat_pipeline` |
+| `LLM_MALFORMED_RESPONSE` | The LLM gateway returned a malformed response | `generate_response` |
+| `CTX_WINDOW_EXCEEDED` | The request exceeded the simulated context limit | `generate_response` |
+| `CONTENT_FILTER_BLOCK` | The response was blocked by a simulated policy check | `generate_response` |
 
-Because the scenario is chosen at random, you will not see every error code in your own data. Work with the ones that appear.
+Because the scenario is chosen at random, you will not see every error code in your own data. Work with the ones that appear. With RAG disabled there is no pipeline, so only the last three codes can occur, with the stage `direct_model_call`.
 
 These are intentionally generated workshop errors. They do not indicate a failure in Amazon Bedrock, LiteLLM, ChromaDB, or Dynatrace.
 
@@ -281,9 +281,11 @@ The application writes the following structured log attributes:
 
 - `error.code`
 - `error.message`
-- `error.stage`
+- `error.stage`, the name of the step that failed
 - `error.simulated`
 - `attendee.id`
+
+Each log record also carries the `trace_id` and `span_id` of the failing step, which links it to the trace.
 
 ### 3.3 Inspect the error details
 
@@ -307,9 +309,9 @@ Choose an error code that actually appears in your data, then adapt this request
 Use Dynatrace MCP to investigate EMB_NULL_VECTOR errors from the last
 30 minutes for ai-chat-service-{YOUR_ATTENDEE_ID}.
 
-Show the matching log records and any trace context available.
-Explain what the application simulated, but do not claim that real
-vectorisation failed.
+Show the matching log records, then use their trace_id to find the
+trace and tell me which span failed. Explain what the application
+simulated, but do not claim that real vectorisation failed.
 ```
 
 This final instruction matters because the workshop deliberately generates the error.
@@ -598,14 +600,10 @@ Tick each item as you confirm it. If every box is checked, you are ready for Lab
 python -m json.tool .mcp.json
 ```
 
-3. Confirm that `DT_MCP_BEARER_TOKEN` has been configured without printing its value:
+3. Confirm that `.mcp.json` contains a platform token, without printing it. This command should print `1`:
 
 ```bash
-if [ -n "$DT_MCP_BEARER_TOKEN" ]; then
-  echo "MCP token is configured"
-else
-  echo "MCP token is missing"
-fi
+grep -c 'Bearer dt0s16\.' .mcp.json
 ```
 
 4. Rerun the personalised configuration command from Lab 0:
@@ -618,21 +616,6 @@ The command fails if you omit the attendee ID.
 
 5. Run **Developer: Reload Window**.
 6. Open a new Copilot Chat session in Agent mode.
-
-</details>
-
-<details markdown="1">
-<summary>@dynatrace is not recognised</summary>
-
-The available interaction syntax depends on the GitHub Copilot interface.
-
-Use Agent mode and enter:
-
-```text
-Use Dynatrace MCP to list the services with telemetry in the last hour.
-```
-
-If Copilot answers without calling a tool, open the chat's **Configure Tools** (wrench) button and check that the `Dynatrace-MCP` tools are enabled.
 
 </details>
 
@@ -656,16 +639,17 @@ Do not paste the token into Copilot Chat or the terminal output.
 <summary>No data is returned</summary>
 
 1. Confirm that `python app/main.py` is still running.
-2. Generate several new chat requests.
-3. Confirm that Lab 1 instrumentation initialised successfully.
-4. Use the exact service name:
+2. Confirm that the OpenTelemetry Collector is still running in its own terminal. If you closed it, run `bash collector/run.sh` again.
+3. Generate several new chat requests.
+4. Confirm that Lab 1 instrumentation initialised successfully.
+5. Use the exact service name:
 
 ```text
 ai-chat-service-{YOUR_ATTENDEE_ID}
 ```
 
-5. Use a time range that includes the generated traffic.
-6. Ask MCP to show the DQL so you can review the filters.
+6. Use a time range that includes the generated traffic.
+7. Ask MCP to show the DQL so you can review the filters.
 
 </details>
 
@@ -704,7 +688,7 @@ Use the Dynatrace MCP tools to answer this question. Do not answer from general
 knowledge. Show the DQL and summarise the retrieved records.
 ```
 
-Check the tool-call information in Copilot Chat to verify that a Dynatrace MCP tool was invoked.
+Check the tool-call information in Copilot Chat to verify that a Dynatrace MCP tool was invoked. If Copilot never calls a tool, confirm that the chat is in **Agent** mode, open **Configure Tools**, and check that the `Dynatrace-MCP` tools are enabled.
 
 </details>
 
@@ -746,7 +730,7 @@ provider or infrastructure failure.
 
 <div class="persona-box developer" markdown="1">
 
-You can now query Dynatrace telemetry from VS Code, follow a RAG request through its workflow, vector-search and LLM spans, examine token usage and latency, and correlate simulated errors with trace context, all without leaving the IDE. You can also combine local source code with observability evidence and ask for DQL you can review and reuse.
+You can now query Dynatrace telemetry from VS Code, follow a RAG request through its pipeline, retrieval and LLM spans, examine token usage and latency, and correlate simulated errors with trace context, all without leaving the IDE. You can also combine local source code with observability evidence and ask for DQL you can review and reuse.
 
 **Your investigation workflow:** reproduce the behaviour, retrieve the evidence, inspect the relevant code, and only then propose a change.
 

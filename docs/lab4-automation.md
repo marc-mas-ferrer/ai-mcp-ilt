@@ -8,7 +8,7 @@ nav_order: 6
 
 **Duration:** ~30 minutes
 
-In this lab, you will create a Dynatrace Workflow that analyses token usage for your AI service and sends a notification when usage exceeds a defined threshold.
+In this lab, you will create a Dynatrace Workflow that analyses token usage for your AI service and sends you an email when usage exceeds a defined threshold.
 
 This turns the DQL analysis created in Lab 2 into a repeatable automated process.
 
@@ -102,9 +102,8 @@ Do not continue if the lookup table cannot be loaded.
 ### 2.1 Open Workflows
 
 1. Open **Workflows** in Dynatrace.
-2. Select **+ Workflow**.
-3. Create a new workflow.
-4. Name it:
+2. Select **+ Blank workflow**.
+3. Select the title **Untitled workflow** at the top and rename the workflow:
 
 ```text
 AI Usage Monitor - {YOUR_ATTENDEE_ID}
@@ -112,15 +111,13 @@ AI Usage Monitor - {YOUR_ATTENDEE_ID}
 
 ### 2.2 Select a trigger
 
-Select a **Time interval trigger**.
-
-For the workshop, configure it to run every:
+In the **Select a trigger** panel, choose **Time interval trigger** and set **Run every (mins)** to:
 
 ```text
-15 minutes
+15
 ```
 
-You will also run the workflow manually, so you do not need to wait for the scheduled execution.
+The trigger shows **Drafts are not triggered**. Your workflow stays a draft for the whole lab, and a draft never runs on its schedule: you run it by hand instead. Do not select **Deploy**. A deployed workflow runs every 15 minutes and sends an email each time its condition is true.
 
 > In a real environment, the schedule should reflect the required monitoring frequency and the expected volume of telemetry.
 
@@ -130,90 +127,111 @@ You will also run the workflow manually, so you do not need to wait for the sche
 
 ### 3.1 Add a DQL task
 
-1. Add a new task after the trigger.
-2. Select **Execute DQL query**.
-3. Name the task:
+1. Select the **+** below the trigger.
+2. Choose **Execute DQL Query**.
+3. Select the task name at the top of the side panel and rename it:
 
 ```text
 get_token_usage
 ```
 
-4. Configure the query timeframe to include the traffic generated during the workshop.
-5. Paste the following DQL:
+4. Paste the following DQL into **DQL query**:
 
 ```dql
-// Calculate token usage and estimated cost for this attendee
-fetch spans
+// Token usage and estimated cost for this attendee, all models together
+fetch spans, from: now()-2h
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize
-    total_input_tokens = sum(gen_ai.usage.input_tokens),
-    total_output_tokens = sum(gen_ai.usage.output_tokens),
-    avg_input_tokens = avg(gen_ai.usage.input_tokens),
-    avg_output_tokens = avg(gen_ai.usage.output_tokens),
-    request_count = count(),
-    by: {gen_ai.response.model}
-| fieldsAdd total_tokens =
-    total_input_tokens + total_output_tokens
 | lookup [load "/lookups/ai/llm/model-costs"],
     sourceField:gen_ai.response.model,
     lookupField:model,
     prefix:"pricing."
-| filter isNotNull(pricing.model)
-| fieldsAdd estimated_cost_usd =
-    (
-        total_input_tokens * pricing.input_cost_per_million_usd
-        + total_output_tokens * pricing.output_cost_per_million_usd
-    ) / 1000000.0
-| fields
-    gen_ai.response.model,
-    request_count,
-    total_input_tokens,
-    total_output_tokens,
-    total_tokens,
-    avg_input_tokens,
-    avg_output_tokens,
-    estimated_cost_usd
-| sort total_tokens desc
+| fieldsAdd call_cost_usd = (
+      gen_ai.usage.input_tokens * pricing.input_cost_per_million_usd
+    + gen_ai.usage.output_tokens * pricing.output_cost_per_million_usd
+  ) / 1000000.0
+| summarize {
+    request_count = count(),
+    total_input_tokens = sum(gen_ai.usage.input_tokens),
+    total_output_tokens = sum(gen_ai.usage.output_tokens),
+    estimated_cost_usd = sum(call_cost_usd),
+    unpriced_calls = countIf(isNull(pricing.model))
+  }
+| fieldsAdd
+    total_input_tokens = coalesce(total_input_tokens, 0.0),
+    total_output_tokens = coalesce(total_output_tokens, 0.0),
+    estimated_cost_usd = round(coalesce(estimated_cost_usd, 0.0), decimals: 6)
+| fieldsAdd total_tokens = total_input_tokens + total_output_tokens
 ```
 
-This is the same query you built in Lab 2, now running on a schedule instead of in a Notebook.
+This is the cost calculation from Lab 2, Step 8.2, with two changes for automation:
 
-> **A fixed timeframe means repeated counting.** The workflow re-runs the same query every 15 minutes, so a wide timeframe will count the same tokens again on each execution. That is acceptable for the workshop, where the goal is to see the mechanism work. A production version would normally query only the period since the previous run.
+- **One row for the whole service.** The price is looked up for each model call, then everything is added up. The condition and the email in the next steps can then cover all models at once, and the query returns one row even when there was no traffic.
+- **An explicit time range.** `from: now()-2h` makes the query read the last two hours, whatever the task's defaults.
 
-### 3.2 Test the task
+`unpriced_calls` counts the model calls whose model has no price in the lookup table, so a missing price does not go unnoticed.
 
-Use the the workflow's run option.
+> **Overlapping runs.** The workflow runs every 15 minutes but reads two hours, so consecutive runs count the same tokens again. That is acceptable for the workshop, where the goal is to see the mechanism work. A production version would match the time range to the schedule, for example `from: now()-15m`.
 
-The result should contain at least one record with the recorded model, request count, input and output tokens, total tokens, and estimated cost.
+### 3.2 Save and test the task
+
+1. Select **Create draft** at the top of the workflow. You must save the draft before you can run a task. Later saves use **Save draft**.
+2. Select **Run task** at the top of the task panel, then **Run task** again in the window that opens.
+3. The first time you run a workflow, Dynatrace asks you to **Allow Dynatrace to run workflows**. Select **Allow & Run**. This lets the workflows you own run with your permissions.
+
+The task should finish with **Success**. Open its **Result** tab: `records` contains one record with `request_count`, the input, output and total tokens, `estimated_cost_usd` and `unpriced_calls`.
 
 The estimated cost will be very small. This is expected because the workshop models are inexpensive and the workshop generates limited traffic.
 
-### 3.3 Understand the result
-
-The query groups by `gen_ai.response.model`, so you get one row per model. With RAG on, every request makes an intent call on `amazon-nova-micro` plus an answer call on the selected model, so expect one row if you set the dropdown to `amazon-nova-micro` and two or more rows otherwise (by default `amazon-nova-micro` and `amazon-nova-lite`). The condition and notification in the next steps read only the first row, the model with the highest token usage, which is worth remembering when you interpret the result.
+Close the window to return to the workflow.
 
 ---
 
-## Step 4: Add a Notification
+## Step 4: Add an Email Notification
 
-The available notification actions depend on the connections configured in the workshop environment.
+### 4.1 Add the email task
 
-Use an **email** action.
-
-### 4.1 Add the notification task
-
-Add the selected notification action after `get_token_usage`.
-
-Name the task:
+1. Point to the `get_token_usage` task and select the **+** below it.
+2. Choose **Send email**.
+3. Rename the task:
 
 ```text
 send_usage_alert
 ```
 
-### 4.2 Set the run condition
+4. In **To**, enter your own email address, the one you use to sign in to Dynatrace.
+5. In **Subject**, enter:
 
-The notification should be sent only when token usage is high. On the `send_usage_alert` task's **Conditions** tab, add a custom condition:
+```text
+AI usage notification - {YOUR_ATTENDEE_ID}
+```
+
+### 4.2 Write the message
+
+In **Message**, enter:
+
+{% raw %}
+
+```text
+AI usage notification
+
+Service: ai-chat-service-{YOUR_ATTENDEE_ID}
+Model calls in the last two hours: {{ result("get_token_usage").records[0].request_count }}
+Input tokens: {{ result("get_token_usage").records[0].total_input_tokens }}
+Output tokens: {{ result("get_token_usage").records[0].total_output_tokens }}
+Total tokens: {{ result("get_token_usage").records[0].total_tokens }}
+Estimated model cost: ${{ result("get_token_usage").records[0].estimated_cost_usd }}
+
+This notification was generated by the Dynatrace AI observability workshop.
+```
+
+{% endraw %}
+
+The editor turns each `{{ ... }}` expression into a chip. That is expected: when the task runs, each chip is replaced with the value from `get_token_usage`.
+
+### 4.3 Set the run condition
+
+The email should be sent only when token usage is high. Open the task's **Conditions** tab. **Run this task if** already says that `get_token_usage` must succeed. In **And custom condition was met**, enter:
 
 {% raw %}
 
@@ -223,47 +241,9 @@ The notification should be sent only when token usage is high. On the `send_usag
 
 {% endraw %}
 
-The task now runs only when the top model has used more than 1,000 tokens; otherwise it is skipped.
+The task now runs only when the service used more than 1,000 tokens in the last two hours; otherwise it is discarded.
 
 > The threshold is deliberately low so that the condition can be tested during the workshop. It is not a recommended production threshold.
-
-### 4.3 Configure the message
-
-Use the following content:
-
-{% raw %}
-
-```text
-AI usage notification
-
-Service: ai-chat-service-{YOUR_ATTENDEE_ID}
-Top model by token usage: {{ result("get_token_usage").records[0]["gen_ai.response.model"] }}
-
-Token usage:
-- Requests: {{ result("get_token_usage").records[0].request_count }}
-- Input tokens: {{ result("get_token_usage").records[0].total_input_tokens }}
-- Output tokens: {{ result("get_token_usage").records[0].total_output_tokens }}
-- Total tokens: {{ result("get_token_usage").records[0].total_tokens }}
-
-Estimated model cost:
-${{ result("get_token_usage").records[0].estimated_cost_usd }}
-
-This notification was generated by the Dynatrace AI observability workshop.
-```
-
-{% endraw %}
-
-> The exact expression editor and field-access syntax can vary by workflow action. Use the expression suggestions displayed by the workflow editor to select values from `get_token_usage`.
-
-### 4.4 Add a subject if required
-
-For an email action, use:
-
-```text
-AI usage notification - {YOUR_ATTENDEE_ID}
-```
-
-For Microsoft Teams or Slack, use the same text as the message title if the action supports one.
 
 ---
 
@@ -274,37 +254,32 @@ For Microsoft Teams or Slack, use the same text as the message title if the acti
 Your completed workflow should look like:
 
 ```text
-Time interval trigger
-  └── Execute DQL: get_token_usage
-      └── Notification: send_usage_alert
+Time interval trigger (every 15 minutes)
+  └── Execute DQL Query: get_token_usage
+      └── Send email: send_usage_alert
           (condition: total_tokens > 1000)
 ```
 
-### 5.2 Save the workflow
+### 5.2 Save the draft
 
-Select **Save draft** or the equivalent save option shown in the Workflows app.
+Select **Save draft**.
 
-### 5.3 Run the workflow manually
+### 5.3 Run the workflow
 
-Select **Run**.
-
-A manual execution allows you to test the tasks without waiting for the scheduled trigger.
+Select **Run**. A manual run starts the workflow immediately, whatever its trigger, and opens the execution.
 
 ### 5.4 Review the execution
 
-Open the workflow execution and inspect each task.
+Select each task in the execution to see its details. Confirm that:
 
-Confirm that:
-
-1. `get_token_usage` completed successfully
-2. The DQL task returned at least one record
-3. The condition evaluated to `true` or `false`
-4. The notification ran only when the condition was `true`
-5. The execution completed without an unhandled error
+1. `get_token_usage` shows **Success**
+2. Its result contains one record
+3. `send_usage_alert` shows **Success**, its **Conditions** show **matched**, and its log says `Email request accepted for at least one recipient`
+4. The email arrives in your inbox
 
 ### 5.5 Test the false path
 
-Temporarily raise the threshold in the `send_usage_alert` condition to a value larger than your recorded token usage:
+Select **Edit workflow**, open `send_usage_alert`, and on its **Conditions** tab raise the threshold to a value larger than your recorded token usage:
 
 {% raw %}
 
@@ -314,11 +289,11 @@ Temporarily raise the threshold in the `send_usage_alert` condition to a value l
 
 {% endraw %}
 
-Run the workflow again.
+Save the draft and run the workflow again.
 
-The condition should evaluate to `false`, and the notification task should not run.
+This time `send_usage_alert` shows **Discarded**, with the state information `Task conditions not met, discarded`, and no email is sent.
 
-Restore the workshop threshold afterwards:
+Restore the workshop threshold afterwards, and save the draft:
 
 {% raw %}
 
@@ -329,6 +304,10 @@ Restore the workshop threshold afterwards:
 {% endraw %}
 
 This confirms that the workflow does not send a notification on every execution.
+
+### 5.6 Leave the workflow as a draft
+
+Leave the workflow as a draft when you finish, so it never runs on its schedule. If you selected **Deploy** by mistake, open the workflow, turn off the switch on the **Schedule** trigger, and save, or delete the workflow.
 
 ---
 
@@ -343,14 +322,14 @@ This is an analysis query rather than part of the workflow, so it does not need 
 fetch spans
 | filter service.name == "ai-chat-service-{YOUR_ATTENDEE_ID}"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize
+| summarize {
     total_input_tokens = sum(gen_ai.usage.input_tokens),
     total_output_tokens = sum(gen_ai.usage.output_tokens),
     avg_input_tokens = avg(gen_ai.usage.input_tokens),
     avg_output_tokens = avg(gen_ai.usage.output_tokens),
     maximum_input_tokens = max(gen_ai.usage.input_tokens),
-    request_count = count(),
-    by: {span.name, gen_ai.response.model}
+    request_count = count()
+  }, by: {span.name, gen_ai.response.model}
 | fieldsAdd total_tokens =
     total_input_tokens + total_output_tokens
 | sort total_tokens desc
@@ -364,7 +343,7 @@ Use the result to identify:
 - Whether one operation has an unusually high average
 - Whether a small number of requests generated most of the usage
 
-If you want this inside the workflow, add it as a second **Execute DQL query** task named `get_usage_by_operation`, connected directly to the trigger so that it runs independently of the condition. You can then reference its result in the notification message.
+If you want this inside the workflow, add it as a second **Execute DQL Query** task named `get_usage_by_operation`, connected directly to the trigger so that it runs independently of the condition. You can then reference its result in the email.
 
 > Do not add token totals from parent pipeline spans and child LLM spans unless both contain token attributes. The query deliberately includes only spans with `gen_ai.usage.input_tokens`.
 
@@ -395,10 +374,10 @@ Work through these before finishing. If every item is true, the lab is complete.
 {: .checkpoint-intro }
 
 - You created `AI Usage Monitor - {YOUR_ATTENDEE_ID}` with a time interval trigger
-- `get_token_usage` executes successfully, loads the pricing lookup, and returns token totals with an estimated cost
-- The condition references the result of `get_token_usage`
-- You tested both the true and false condition paths
-- You reviewed the workflow execution details and either configured a notification or confirmed why no connection was available
+- `get_token_usage` runs successfully and returns one record with token totals and an estimated cost
+- `send_usage_alert` has a condition that reads the result of `get_token_usage`
+- You ran the workflow with the condition true (the email arrived) and false (the email task was discarded)
+- The workflow is still a draft, so it never runs on its schedule
 
 <div class="checkpoint-actions" markdown="1">
 [Something isn't working](#troubleshooting){: .ws-btn-secondary }
@@ -412,17 +391,29 @@ Work through these before finishing. If every item is true, the lab is complete.
 ## Troubleshooting
 
 <details markdown="1">
-<summary>The DQL task returns no records</summary>
+<summary>Run task is not available</summary>
 
-Check:
+Save the workflow first with **Create draft** (or **Save draft**). A task can only run once the workflow has been saved as a draft.
+
+</details>
+
+<details markdown="1">
+<summary>The task fails with a permission error</summary>
+
+The first run asks you to **Allow Dynatrace to run workflows**. If you selected **Cancel**, run the task again and select **Allow & Run**. If the error continues, ask the instructor to check that your workshop account may run workflows.
+
+</details>
+
+<details markdown="1">
+<summary>The query returns zero tokens</summary>
+
+The query always returns one record, so zero tokens means that no model calls from your service fell in the last two hours. Check:
 
 1. The attendee ID in the query
-2. The service name in Dynatrace
-3. The workflow query timeframe
-4. Whether the application generated recent requests
-5. Whether the spans contain `gen_ai.usage.input_tokens`
+2. Whether the application and the Collector are still running
+3. Whether you sent chat requests with **Use Knowledge Base (RAG)** enabled in the last two hours
 
-Run this query in a Notebook:
+Run this query in a Notebook to see your recent model calls:
 
 ```dql
 fetch spans
@@ -441,15 +432,9 @@ fetch spans
 </details>
 
 <details markdown="1">
-<summary>The lookup removes every record</summary>
+<summary>unpriced_calls is above zero, or the estimated cost looks too low</summary>
 
-The filter:
-
-```dql
-| filter isNotNull(pricing.model)
-```
-
-removes models that were not matched by the lookup.
+Some model calls recorded a model that the pricing lookup does not contain, so they add tokens but no cost.
 
 Check the recorded model values:
 
@@ -466,9 +451,7 @@ Then inspect the lookup:
 load "/lookups/ai/llm/model-costs"
 ```
 
-Every value in `gen_ai.response.model` must exist in the lookup table's `model` field. Expected values are the model aliases, such as `amazon-nova-micro` and `amazon-nova-lite`.
-
-If a different value is recorded, the instructor must add that exact value to the lookup table.
+Every value in `gen_ai.response.model` must exist in the lookup table's `model` field. If a different value is recorded, the instructor must add that exact value to the lookup table.
 
 </details>
 
@@ -485,18 +468,9 @@ Confirm that:
 </details>
 
 <details markdown="1">
-<summary>The condition fails with records[0]</summary>
-
-The DQL task returned no records.
-
-Run `get_token_usage` independently and resolve the missing-data or lookup issue before evaluating the condition.
-
-</details>
-
-<details markdown="1">
 <summary>The condition always evaluates to false</summary>
 
-Open the output of `get_token_usage` and note the value of `total_tokens`.
+Open the result of `get_token_usage` and note the value of `total_tokens`.
 
 Set the workshop threshold below that value and run the workflow again.
 
@@ -505,59 +479,22 @@ Do not leave an artificially low threshold in a production workflow.
 </details>
 
 <details markdown="1">
-<summary>The notification action is unavailable</summary>
-
-The notification connection may not be installed or configured in the workshop environment.
-
-You can still complete the core exercise by running the workflow manually, inspecting the DQL task result, confirming the condition result, and reviewing which branch would have executed.
-
-</details>
-
-<details markdown="1">
-<summary>The notification task fails</summary>
+<summary>The email does not arrive</summary>
 
 Check:
 
-1. The selected connection
-2. The recipient or destination
-3. The expression references
-4. Whether `get_token_usage` returned a record
-5. Whether the workflow action has permission to use the connection
+1. That `send_usage_alert` shows **Success** and its log says `Email request accepted for at least one recipient`
+2. The address in **To**
+3. Your spam or junk folder
 
-Use the workflow execution details to identify which field failed.
+If `send_usage_alert` shows **Discarded**, its condition was false: see the previous entry.
 
 </details>
 
 <details markdown="1">
-<summary>The notification contains an empty model value</summary>
+<summary>The email shows the expressions instead of values</summary>
 
-The field name contains dots, so the expression editor may not accept dot notation. Use bracket notation instead:
-
-{% raw %}
-
-```text
-{{ result("get_token_usage").records[0]["gen_ai.response.model"] }}
-```
-
-{% endraw %}
-
-</details>
-
-<details markdown="1">
-<summary>The notification reports only one model</summary>
-
-The query returns one row per model identifier, and `records[0]` reads only the first.
-
-If your spans record more than one identifier, either add a row for each result in the notification, or restrict the query to a single model with an additional filter.
-
-</details>
-
-<details markdown="1">
-<summary>The estimated cost appears as zero</summary>
-
-The workshop models cost very little per token, and the workshop produces few tokens. The value may be rounded when displayed.
-
-Inspect the raw `estimated_cost_usd` value or display more decimal places in the notification.
+Each expression must be written exactly as shown, including the double braces. In the editor, a correct expression turns into a chip. Retype any expression that stays plain text.
 
 </details>
 

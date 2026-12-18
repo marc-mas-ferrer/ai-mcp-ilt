@@ -380,8 +380,18 @@
         const ATTENDEE_STORAGE_KEY = 'workshop_attendee_id';
         const PLACEHOLDER = '{YOUR_ATTENDEE_ID}';
 
+        // Same rule as .devcontainer/configure.sh, so the guide's queries use
+        // exactly the service name that the Codespace creates.
+        const ATTENDEE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,30}$/;
+
+        function normaliseAttendeeId(value) {
+            return value.trim().toLowerCase();
+        }
+
         function getStoredAttendeeId() {
-            return localStorage.getItem(ATTENDEE_STORAGE_KEY) || '';
+            const stored = normaliseAttendeeId(localStorage.getItem(ATTENDEE_STORAGE_KEY) || '');
+            // Ignore IDs saved by older versions of the guide that configure.sh would reject
+            return ATTENDEE_ID_PATTERN.test(stored) ? stored : '';
         }
 
         function setStoredAttendeeId(id) {
@@ -453,13 +463,19 @@
 
         function updateAttendeeId() {
             const input = document.getElementById('attendee-id-input');
-            const id = input.value.trim();
+            const status = document.getElementById('attendee-id-status');
+            const id = normaliseAttendeeId(input.value);
 
-            if (id) {
-                setStoredAttendeeId(id);
-                // Reload to apply changes cleanly
-                location.reload();
+            if (!id) return;
+            if (!ATTENDEE_ID_PATTERN.test(id)) {
+                if (status) {
+                    status.textContent = 'Use 2 to 31 letters, numbers or hyphens, starting with a letter or number. No spaces or email addresses.';
+                }
+                return;
             }
+            setStoredAttendeeId(id);
+            // Reload to apply changes cleanly
+            location.reload();
         }
 
         function clearAttendeeId() {

@@ -34,7 +34,7 @@ app/main.py          # FastAPI + LangChain RAG app (MAIN FILE attendees modify)
 app/knowledge/       # Markdown knowledge base (one file per topic, front-matter + ## sections)
 app/eval_rag.py      # Retrieval check: `python app/eval_rag.py` (offline), `--llm` for RAG on/off
 app/static/          # Chat UI (marked.js for markdown, highlight.js for code)
-collector/           # OpenTelemetry Collector: config.yaml, install.sh (pinned + checksum), run.sh
+collector/           # OpenTelemetry Collector: config.yaml, install.sh (pinned + checksum), run.sh, format_logs.py
 docs/                # Jekyll GitHub Pages - lab guides (lab0-lab4)
 .devcontainer/       # Codespace config (Python 3.11, Node 20)
 ```
@@ -52,7 +52,7 @@ From Lab 1 the app exports spans to an OpenTelemetry Collector at `http://localh
 - The `span_metrics` and `signal_to_metrics` connectors derive `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` (delta temporality). The AI Observability app's token, latency and cost tiles read these metrics; OpenInference sends none.
 - `otlp_http/dynatrace` exports to `DT_ENDPOINT` with an `Api-Token` header.
 
-The Collector is the Dynatrace Bindplane distribution, because Dynatrace's standard Collector build lacks `signal_to_metrics`. The version is pinned in `collector/install.sh` with SHA-256 checksums; update both together.
+The Collector is the Dynatrace Bindplane distribution, because Dynatrace's standard Collector build lacks `signal_to_metrics`. The version is pinned in `collector/install.sh` with SHA-256 checksums; update both together. Its JSON log lines are printed as short `time LEVEL message` lines by `collector/format_logs.py`; the docs quote that format.
 
 ### RAG Pipeline Flow (`app/main.py`)
 
@@ -127,23 +127,24 @@ Attendees add code at this marker in `app/main.py`:
 | Lab 1 | Add Instrumentation | Developer: See your code in traces |
 | Lab 2 | Explore Traces & Token Economics | Developer: Debug RAG pipeline; SRE: Cost analysis |
 | Lab 3 | Dynatrace MCP + Error Investigation | Developer: Debug errors from IDE; SRE: Incident triage with MCP |
-| Lab 4 | Workflow Automation | SRE: Automate cost alerts, daily summaries ("Hero Moment") |
+| Lab 4 | Workflow Automation | SRE: Automate a token-usage email alert |
 
 ## Error Simulation Feature
 
 The UI has a **🐛 Simulate Errors** toggle that generates realistic RAG/LLM errors for workshop demos:
 
-| Error Code | Exception | Simulates |
-|------------|-----------|-----------|
-| `EMB_NULL_VECTOR` | EmbeddingServiceError | Null vectors from embedding model |
-| `CHROMA_COLLECTION_ERR` | VectorStoreConnectionError | ChromaDB connection failure |
-| `LLM_MALFORMED_RESPONSE` | LLMResponseError | Invalid response from the LLM gateway |
-| `CTX_WINDOW_EXCEEDED` | ContextWindowExceededError | Token limit exceeded |
-| `DOC_NO_MATCHES` | DocumentRetrievalError | No relevant documents found |
-| `RAG_CHAIN_TIMEOUT` | RAGPipelineError | LangChain execution timeout |
-| `CONTENT_FILTER_BLOCK` | LLMResponseError | Content policy violation |
+| Error Code | Exception | Simulates | Raised in (`error.stage`) |
+|------------|-----------|-----------|---------------------------|
+| `EMB_NULL_VECTOR` | EmbeddingServiceError | Null vector from local vectorisation | `retrieve_documents` |
+| `EMB_DIMENSION_MISMATCH` | EmbeddingServiceError | Vector dimension mismatch | `retrieve_documents` |
+| `CHROMA_COLLECTION_ERR` | VectorStoreConnectionError | ChromaDB connection failure | `retrieve_documents` |
+| `DOC_NO_MATCHES` | DocumentRetrievalError | No relevant documents found | `retrieve_documents` |
+| `RAG_CHAIN_TIMEOUT` | RAGPipelineError | LangChain execution timeout | `rag_chat_pipeline` |
+| `LLM_MALFORMED_RESPONSE` | LLMResponseError | Invalid response from the LLM gateway | `generate_response` |
+| `CTX_WINDOW_EXCEEDED` | ContextWindowExceededError | Token limit exceeded | `generate_response` |
+| `CONTENT_FILTER_BLOCK` | LLMResponseError | Content policy violation | `generate_response` |
 
-Used in Lab 3 for practicing error investigation with Dynatrace MCP.
+`choose_simulated_error()` picks the scenario when the request starts (model-call scenarios only when RAG is off, logged as `direct_model_call`), and each step calls `raise_simulated_error_if_due()` first, so the failing step's span records the exception and the error log carries its trace context. All these exceptions derive from `SimulatedWorkshopError`, which `/chat` turns into HTTP 500 without a second log. Used in Lab 3 for practising error investigation with Dynatrace MCP.
 
 ## Known Issues & Fixes
 
@@ -151,6 +152,7 @@ Used in Lab 3 for practicing error investigation with Dynatrace MCP.
 |-------|-------|-----|
 | Chat returns "Failed to send message" on long responses | Default fetch timeout | UI has 2-min AbortController timeout |
 | Edits to `app/knowledge/` or `main.py` have no effect | Auto-reload is disabled | Stop and restart the app |
+| An edit to `.env` has no effect | Values exported by an old `configure.sh` in `~/.bashrc` | The app now loads `.env` with `override=True`, and `configure.sh` removes those exports; restart the app |
 | No prompt caching (`gen_ai.usage.cache_read.input_tokens` is 0) | The workshop's Bedrock models report cached tokens only when a request marks a cache point; the app does not | Expected. Add explicit cache points if caching becomes a lab topic |
 | `gen_ai.*` attributes missing, only `llm.*` present | `enable_genai_semconv` not set | Pass `TraceConfig(enable_genai_semconv=True)` to both `TracerProvider` and `LangChainInstrumentor().instrument()` |
 | No `chroma.query` span | OpenInference has no ChromaDB instrumentation | Expected. Retrieval is covered by the `retrieve_documents` span |

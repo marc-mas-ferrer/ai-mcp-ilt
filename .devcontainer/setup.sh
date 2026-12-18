@@ -51,8 +51,8 @@ if [ "${1:-}" = "--steps" ]; then
 #
 # 1. Replace the block between the markers with the credential block
 #    your instructor shares. Replace all six lines.
-# 2. Save this file.
-# 3. Run the personalised command shown in the workshop guide:
+#    Codespaces saves the file automatically.
+# 2. Run the personalised command shown in the workshop guide:
 #      bash .devcontainer/configure.sh --attendee-id=YOUR_WORKSHOP_ID
 #
 # No quotation marks. No spaces around the equals sign.

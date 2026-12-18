@@ -25,11 +25,13 @@ warnings.filterwarnings("ignore", message="Invalid type NoneType for attribute")
 
 # Load environment variables from .env file in project root
 # (handles both running from app/ directory and from project root)
+# override=True: .env wins over values already set in the shell, so an edit to
+# .env takes effect after a restart even in a terminal opened earlier.
 env_path = Path(__file__).parent.parent / ".env"
 if env_path.exists():
-    load_dotenv(env_path)
+    load_dotenv(env_path, override=True)
 else:
-    load_dotenv()  # Fall back to default behavior
+    load_dotenv(override=True)  # Fall back to default behavior
 
 # ╔══════════════════════════════════════════════════════════════════════════╗
 # ║  🔬 LAB 1: INSTRUMENTATION SECTION                                        ║
@@ -173,14 +175,11 @@ async def lifespan(app: FastAPI):
         "attendee_id": ATTENDEE_ID,
         "service_name": f"ai-chat-service-{ATTENDEE_ID}"
     })
-    print(f"""
-    ╔══════════════════════════════════════════════════════════════════════╗
-    ║         🚀 AI Chat Service Starting...                               ║
-    ║                                                                      ║
-    ║         Attendee ID: {ATTENDEE_ID:<43}║
-    ║         Service: ai-chat-service-{ATTENDEE_ID:<28}║
-    ╚══════════════════════════════════════════════════════════════════════╝
-    """)
+    print("")
+    print("🚀 AI Chat Service starting")
+    print(f"   Attendee ID: {ATTENDEE_ID}")
+    print(f"   Service: ai-chat-service-{ATTENDEE_ID}")
+    print("")
     if not initialize_rag():
         raise RuntimeError(
             "RAG initialisation failed. Review the startup error above."
@@ -210,7 +209,7 @@ FastAPIInstrumentor.instrument_app(app)
 logger.info("FastAPI instrumented with OpenTelemetry", extra={
     "attendee_id": ATTENDEE_ID
 })
-print("✅ FastAPI instrumented - HTTP endpoints will create trace spans")
+print("✅ FastAPI instrumented - HTTP spans are exported once tracing is set up (Lab 1)")
 
 
 # CORS middleware
@@ -525,126 +524,142 @@ def format_docs(docs):
 # ═══════════════════════════════════════════════════════════════════════════
 # Error Simulation for Workshop Demos
 # ═══════════════════════════════════════════════════════════════════════════
+#
+# With "Simulate Errors" on, every request fails with one scenario, chosen at
+# random. The error is raised inside the pipeline step it imitates, so the trace
+# shows which step failed and the error log carries that step's trace context.
+# With RAG off there is no pipeline: only the model-call scenarios can occur.
 
 import random
+from contextvars import ContextVar
 from opentelemetry import trace
 
-# Get a tracer for creating spans around error simulation
 tracer = trace.get_tracer(__name__)
 
-class RAGPipelineError(Exception):
-    """Custom exception for RAG pipeline errors"""
-    pass
 
-class EmbeddingServiceError(Exception):
-    """Error when embedding service fails"""
-    pass
+class SimulatedWorkshopError(Exception):
+    """Base class for the errors that the Simulate Errors toggle produces"""
 
-class VectorStoreConnectionError(Exception):
-    """Error when vector store connection fails"""
-    pass
+class RAGPipelineError(SimulatedWorkshopError):
+    """Error when the RAG pipeline fails"""
 
-class LLMResponseError(Exception):
-    """Error when LLM returns invalid response"""
-    pass
+class EmbeddingServiceError(SimulatedWorkshopError):
+    """Error when vectorisation fails"""
 
-class ContextWindowExceededError(Exception):
-    """Error when context window is exceeded"""
-    pass
+class VectorStoreConnectionError(SimulatedWorkshopError):
+    """Error when the vector store fails"""
 
-class DocumentRetrievalError(Exception):
-    """Error when document retrieval fails"""
-    pass
+class LLMResponseError(SimulatedWorkshopError):
+    """Error when the LLM returns an invalid or blocked response"""
 
+class ContextWindowExceededError(SimulatedWorkshopError):
+    """Error when the context window is exceeded"""
+
+class DocumentRetrievalError(SimulatedWorkshopError):
+    """Error when document retrieval finds nothing"""
+
+
+# "stage" is the span name of the step where the error is raised.
 SIMULATED_ERRORS = [
     {
         "exception": EmbeddingServiceError,
         "message": "Local vectorisation returned a null vector for the input chunk",
-        "log_level": "error",
-        "error_code": "EMB_NULL_VECTOR"
-    },
-    {
-        "exception": VectorStoreConnectionError,
-        "message": "ChromaDB collection 'workshop_documents' not found or corrupted",
-        "log_level": "error",
-        "error_code": "CHROMA_COLLECTION_ERR"
-    },
-    {
-        "exception": LLMResponseError,
-        "message": "The LLM gateway returned a malformed response",
-        "log_level": "error",
-        "error_code": "LLM_MALFORMED_RESPONSE"
-    },
-    {
-        "exception": ContextWindowExceededError,
-        "message": "Context window exceeded: 128,500 tokens provided, max is 128,000",
-        "log_level": "error",
-        "error_code": "CTX_WINDOW_EXCEEDED"
-    },
-    {
-        "exception": DocumentRetrievalError,
-        "message": "Vector search returned no relevant workshop documents",
-        "log_level": "warning",
-        "error_code": "DOC_NO_MATCHES"
-    },
-    {
-        "exception": RAGPipelineError,
-        "message": "RAG pipeline failed: LangChain chain execution timeout after 30 seconds",
-        "log_level": "error",
-        "error_code": "RAG_CHAIN_TIMEOUT"
-    },
-    {
-        "exception": LLMResponseError,
-        "message": "Guardrail intervened: Response blocked by content safety guardrail (policy: content filter, category: hate, confidence: medium)",
-        "log_level": "warning",
-        "error_code": "CONTENT_FILTER_BLOCK"
+        "error_code": "EMB_NULL_VECTOR",
+        "stage": "retrieve_documents",
     },
     {
         "exception": EmbeddingServiceError,
         "message": "Vector dimension mismatch: Expected 384 dimensions, received 0",
-        "log_level": "error",
-        "error_code": "EMB_DIMENSION_MISMATCH"
-    }
+        "error_code": "EMB_DIMENSION_MISMATCH",
+        "stage": "retrieve_documents",
+    },
+    {
+        "exception": VectorStoreConnectionError,
+        "message": "ChromaDB collection 'workshop_documents' not found or corrupted",
+        "error_code": "CHROMA_COLLECTION_ERR",
+        "stage": "retrieve_documents",
+    },
+    {
+        "exception": DocumentRetrievalError,
+        "message": "Vector search returned no relevant workshop documents",
+        "error_code": "DOC_NO_MATCHES",
+        "stage": "retrieve_documents",
+    },
+    {
+        "exception": RAGPipelineError,
+        "message": "RAG pipeline failed: LangChain chain execution timeout after 30 seconds",
+        "error_code": "RAG_CHAIN_TIMEOUT",
+        "stage": "rag_chat_pipeline",
+    },
+    {
+        "exception": LLMResponseError,
+        "message": "The LLM gateway returned a malformed response",
+        "error_code": "LLM_MALFORMED_RESPONSE",
+        "stage": "generate_response",
+    },
+    {
+        "exception": ContextWindowExceededError,
+        "message": "Context window exceeded: 128,500 tokens provided, max is 128,000",
+        "error_code": "CTX_WINDOW_EXCEEDED",
+        "stage": "generate_response",
+    },
+    {
+        "exception": LLMResponseError,
+        "message": "Guardrail intervened: Response blocked by content safety guardrail (policy: content filter, category: hate, confidence: medium)",
+        "error_code": "CONTENT_FILTER_BLOCK",
+        "stage": "generate_response",
+    },
 ]
 
-def maybe_simulate_error(simulate: bool, stage: str = "processing"):
-    """
-    Simulate errors for workshop demonstration.
-    This helps attendees learn to identify and debug errors in Dynatrace.
-    Always triggers when enabled (100% rate for reliable demos).
-    """
+MODEL_CALL_STAGE = "generate_response"
+
+# The scenario chosen for the current request, or None.
+_pending_simulated_error: ContextVar = ContextVar("pending_simulated_error", default=None)
+
+
+def choose_simulated_error(simulate: bool, use_rag: bool):
+    """Pick the scenario for this request, or None when errors are not simulated."""
     if not simulate:
+        return None
+    candidates = SIMULATED_ERRORS if use_rag else [
+        e for e in SIMULATED_ERRORS if e["stage"] == MODEL_CALL_STAGE
+    ]
+    return random.choice(candidates)
+
+
+def raise_simulated_error_if_due(stage: str, logged_stage: Optional[str] = None) -> None:
+    """
+    Raise the request's simulated error if it belongs to this step.
+
+    Called at the start of each pipeline step. The error is logged inside the
+    step's span, so the log record carries the trace and span ID of the step
+    that failed. logged_stage overrides the stage name, for the direct model
+    call that has no pipeline step of its own.
+    """
+    error_config = _pending_simulated_error.get()
+    if not error_config or error_config["stage"] != stage:
         return
-    
-    # Select a random error type
-    error_config = random.choice(SIMULATED_ERRORS)
-    
-    # Debug print to confirm code is executing
-    print(f"🐛 SIMULATING ERROR: {error_config['error_code']} - {error_config['message']}")
-    
-    # Log the error at ERROR level - always use error for simulated errors
-    # so they show up clearly in Dynatrace with ERROR status
-    log_message = f"[SIMULATED ERROR] {error_config['error_code']}: {error_config['message']}"
-    
-    # Always log at ERROR level for visibility in Dynatrace
-    logger.error(log_message, extra={
-        "error.code": error_config["error_code"],
-        "error.message": error_config["message"],
-        "error.stage": stage,
-        "error.simulated": "true",
-        "attendee.id": ATTENDEE_ID
-    })
-    
-    # Force flush logs to Dynatrace before raising the exception
+    _pending_simulated_error.set(None)
+    error_stage = logged_stage or stage
+
+    print(f"🐛 SIMULATING ERROR: {error_config['error_code']} in {error_stage} - {error_config['message']}")
+    logger.error(
+        f"[SIMULATED ERROR] {error_config['error_code']}: {error_config['message']}",
+        extra={
+            "error.code": error_config["error_code"],
+            "error.message": error_config["message"],
+            "error.stage": error_stage,
+            "error.simulated": "true",
+            "attendee.id": ATTENDEE_ID,
+        },
+    )
+    # Send the log to Dynatrace before the request fails
     if logger_provider:
         try:
             logger_provider.force_flush(timeout_millis=5000)
-            print("✅ Logs flushed to Dynatrace")
         except Exception as flush_err:
             print(f"❌ Failed to flush logs: {flush_err}")
-    else:
-        print("⚠️ logger_provider is None - logs may not be sent to Dynatrace")
-    
+
     raise error_config["exception"](error_config["message"])
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -734,6 +749,7 @@ def retrieve_documents(query: str) -> list:
     best-matching knowledge-base section, and the rest of that topic is
     returned with it.
     """
+    raise_simulated_error_if_due("retrieve_documents")
     if not vectorstore:
         logger.warning("Document retrieval skipped - vector store not initialized")
         return []
@@ -833,8 +849,8 @@ Aggregating spans with a calculated field:
 fetch spans
 | filter service.name == "checkout"
 | filter isNotNull(gen_ai.usage.input_tokens)
-| summarize total_input = sum(gen_ai.usage.input_tokens),
-    request_count = count(),
+| summarize {total_input = sum(gen_ai.usage.input_tokens),
+    request_count = count()},
     by:{gen_ai.response.model}
 | fieldsAdd cost = total_input * 0.035 / 1000000.0
 | sort total_input desc
@@ -850,7 +866,9 @@ Syntax rules:
 - Comparison uses ==, and string values use double quotes.
 - filter takes a bare expression: filter loglevel == "ERROR"
 - summarize takes named aggregates: summarize total = sum(field)
-- Braces appear only in the by: clause, as by:{field.name}
+- Several aggregates are grouped in braces:
+  summarize {total = sum(field), requests = count()}, by:{field.name}
+- Grouping uses by:{field.name}
 - Field names containing dots are written as-is, unquoted.
 - There is no semicolon at the end of a query.
 
@@ -920,6 +938,7 @@ def generate_response(question: str, context: str, model: Optional[str] = None) 
     Step 3: Generate LLM response with context
     This generates the main LLM completion span
     """
+    raise_simulated_error_if_due(MODEL_CALL_STAGE)
     answer_llm = make_chat_model(model, 0) if model else llm
     if not answer_llm:
         raise ValueError("LLM not initialized")
@@ -1104,6 +1123,7 @@ def process_rag_chat(message: str, model: Optional[str] = None) -> tuple:
     """
     # Step 1: Analyze query intent (generates LLM span)
     analyze_query_intent(message)
+    raise_simulated_error_if_due("rag_chat_pipeline")
     
     # Step 2: Generate a local query vector and search ChromaDB
     retrieved_docs = retrieve_documents(message)
@@ -1160,17 +1180,10 @@ async def chat(request: ChatRequest):
         "llm.selected_model": model
     })
     
-    # Simulate errors for workshop demonstration if enabled
-    # This happens AFTER trace context is set so logs correlate with the service
-    # Wrap in a span to ensure trace context is available for log correlation
-    try:
-        with tracer.start_as_current_span("error_simulation") as span:
-            span.set_attribute("simulate_errors", request.simulate_errors)
-            maybe_simulate_error(request.simulate_errors, stage="pre_processing")
-    except (RAGPipelineError, EmbeddingServiceError, VectorStoreConnectionError, 
-            LLMResponseError, ContextWindowExceededError, DocumentRetrievalError) as e:
-        raise HTTPException(status_code=500, detail=str(e))
-    
+    # With Simulate Errors on, pick the scenario that a pipeline step raises
+    pending = _pending_simulated_error.set(
+        choose_simulated_error(request.simulate_errors, request.use_rag)
+    )
     try:
         if request.use_rag and retriever and llm:
             # Use the workflow-decorated function to group all operations
@@ -1182,6 +1195,7 @@ async def chat(request: ChatRequest):
             })
         else:
             # Direct LLM call (single LLM span)
+            raise_simulated_error_if_due(MODEL_CALL_STAGE, logged_stage="direct_model_call")
             direct_llm = make_chat_model(model, 0.7)
 
             response = direct_llm.invoke(request.message)
@@ -1199,12 +1213,17 @@ async def chat(request: ChatRequest):
             model=model
         )
         
+    except SimulatedWorkshopError as e:
+        # Already logged, with its trace context, by raise_simulated_error_if_due
+        raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
         logger.exception("Error processing chat request", extra={
             "error": str(e),
             "attendee_id": ATTENDEE_ID
         })
         raise HTTPException(status_code=500, detail=f"Error processing request: {str(e)}")
+    finally:
+        _pending_simulated_error.reset(pending)
 
 @app.post("/documents")
 async def add_document(request: DocumentRequest):
