@@ -1284,7 +1284,6 @@ async def get_info():
 
 if __name__ == "__main__":
     import uvicorn
-    print(f"Starting AI Chat Service for attendee: {ATTENDEE_ID}")
     uvicorn.run(
         app,  # pass the object, not "main:app", so the module is not imported twice
         host=APP_HOST,

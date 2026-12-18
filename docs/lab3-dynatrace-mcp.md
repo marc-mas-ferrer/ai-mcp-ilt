@@ -260,7 +260,7 @@ Every request fails while the toggle is enabled, so a handful of messages is eno
 | `CTX_WINDOW_EXCEEDED` | The request exceeded the simulated context limit | `generate_response` |
 | `CONTENT_FILTER_BLOCK` | The response was blocked by a simulated policy check | `generate_response` |
 
-Because the scenario is chosen at random, you will not see every error code in your own data. Work with the ones that appear. With RAG disabled there is no pipeline, so only the last three codes can occur, with the stage `direct_model_call`.
+Because the scenario is chosen at random, you will not see every error code in your own data. Work with the ones that appear. With RAG disabled there is no pipeline, so only the last three codes can occur, with the stage `direct_model_call`. Their log records point at the request's `POST /chat` span, which fails with HTTP 500.
 
 These are intentionally generated workshop errors. They do not indicate a failure in Amazon Bedrock, LiteLLM, ChromaDB, or Dynatrace.
 

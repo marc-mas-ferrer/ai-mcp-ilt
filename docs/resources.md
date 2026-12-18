@@ -434,7 +434,7 @@ The application selects one of these at random on each request while **Simulate 
 | `CTX_WINDOW_EXCEEDED` | The request exceeded the simulated context limit | `generate_response` |
 | `CONTENT_FILTER_BLOCK` | The response was blocked by a simulated policy check | `generate_response` |
 
-With RAG disabled, only the last three can occur, with `error.stage` set to `direct_model_call`.
+With RAG disabled, only the last three can occur, with `error.stage` set to `direct_model_call`. Their log records point at the `POST /chat` span, because no pipeline step runs.
 
 ---
 
