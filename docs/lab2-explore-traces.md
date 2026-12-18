@@ -75,6 +75,8 @@ Use the credentials provided by your instructor.
 
 The explorer view provides an overview of traffic, latency, errors, token usage, and other available AI observability data.
 
+The **Token usage**, **Average request duration** and **Overall cost** tiles read the metrics `gen_ai.client.token.usage` and `gen_ai.client.operation.duration`. Your OpenTelemetry Collector derives them from the model-call spans, so they can appear a minute or so after your traces.
+
 ---
 
 ## Step 3: Explore Prompt and Trace Data
@@ -198,12 +200,12 @@ Look for the following attributes when available:
 | `gen_ai.operation.name` | The type of call: `chat` |
 | `gen_ai.provider.name` | The provider recorded by the instrumentation: `aws.bedrock` (Amazon Bedrock) |
 | `gen_ai.request.model` | The model alias used for the request |
-| `gen_ai.response.model` | The model alias returned by the gateway |
+| `gen_ai.response.model` | The model alias that answered. OpenInference does not record it, so your Collector copies it from `gen_ai.request.model` |
 | `gen_ai.request.temperature` | The temperature the application requested. The gateway forwards it to the Nova models but not to Claude Haiku 5.5, which accepts only its default temperature |
 | `gen_ai.usage.input_tokens` | Number of input tokens processed |
 | `gen_ai.usage.output_tokens` | Number of output tokens generated |
 
-In this workshop the application requests a LiteLLM alias such as `amazon-nova-micro` or `amazon-nova-lite`, and the gateway routes it to the matching Amazon Bedrock model. The gateway answers with the alias, so both `gen_ai.request.model` and `gen_ai.response.model` show it. The Bedrock inference profile never appears in the telemetry, because the application only ever talks to LiteLLM.
+In this workshop the application requests a LiteLLM alias such as `amazon-nova-micro` or `amazon-nova-lite`, and the gateway routes it to the matching Amazon Bedrock model. OpenInference records the model name that the gateway reports, which is the alias, and the Collector copies it into `gen_ai.response.model`, so both attributes show it. The Bedrock inference profile never appears in the telemetry, because the application only ever talks to LiteLLM.
 
 Compare the two LLM spans in one trace. The span under `analyze_query_intent` always uses `amazon-nova-micro`, the cheap classifier. The span under `generate_response` uses the model selected in the **Model** dropdown, `amazon-nova-lite` unless you changed it. If you select `amazon-nova-micro`, both spans show the same model.
 
@@ -217,7 +219,7 @@ Depending on the active instrumentation and capture settings, the span may conta
 - `gen_ai.output.messages`: the model's answer
 - `gen_ai.response.finish_reasons`: why the model stopped writing, for example `stop`
 
-The message attributes are JSON text. OpenInference also records the same content under its own names, such as `llm.input_messages.0.message.content`, so you will see each prompt more than once.
+The message attributes are JSON text. OpenInference also records the messages under its own names, such as `llm.input_messages.0.message.content`, but your Collector removes those copies because the `gen_ai.*` attributes hold the same content. The `input.value` and `output.value` attributes remain: they are OpenInference's raw record of what LangChain sent and received.
 
 Compare the short intent-classification call with the final response-generation call. Consider:
 
@@ -537,9 +539,10 @@ Tick each item as you confirm it. If every box is checked, you are ready for Lab
 1. Confirm that the service name contains the correct `ATTENDEE_ID`.
 2. Send several new requests through the chat interface.
 3. Confirm that the application is still running.
-4. Confirm that `DT_ENDPOINT` ends with `/api/v2/otlp`.
-5. Confirm that `DT_API_TOKEN` has the required trace-ingest permission.
-6. Expand the selected time range in Dynatrace.
+4. Confirm that the Collector is still running in its own terminal and shows no `"level":"error"` lines. If you closed it, run `bash collector/run.sh` again.
+5. Confirm that `DT_ENDPOINT` ends with `/api/v2/otlp`.
+6. Confirm that `DT_API_TOKEN` has the required trace-ingest permission.
+7. Expand the selected time range in Dynatrace.
 
 </details>
 
@@ -595,9 +598,11 @@ Make sure you selected LLM spans. HTTP, chain and retriever spans do not contain
 </details>
 
 <details markdown="1">
-<summary>Some Explorer tiles are empty, but my traces are there</summary>
+<summary>Token usage, duration or cost tiles are empty, but my traces are there</summary>
 
-OpenInference sends spans, not metrics, so a tile that is built on metrics can stay empty. Your data is not lost: the token counts, models and durations are on the spans. Continue with the lab, because every DQL query in it reads spans.
+These tiles read metrics that your Collector derives from the model-call spans. Confirm that the Collector terminal is still open and shows no `"level":"error"` lines, wait a minute, and refresh the page.
+
+Your data is not lost meanwhile: the token counts, models and durations are on the spans, and every DQL query in this lab reads spans, so you can continue.
 
 </details>
 

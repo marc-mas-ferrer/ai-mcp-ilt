@@ -60,8 +60,9 @@ GitHub Codespace
   ├── Local deterministic vectoriser (no model download, no network call)
   ├── In-memory ChromaDB collection
   ├── OpenTelemetry logging  ──────────► Dynatrace (OTLP /v1/logs)
-  ├── FastAPI OTel instrumentation (exports once Lab 1 adds a tracer provider)
-  └── OpenInference (added in Lab 1) ──► Dynatrace (OTLP /v1/traces)
+  ├── FastAPI OTel instrumentation and OpenInference (added in Lab 1)
+  │      └── OTLP traces ──► OpenTelemetry Collector (localhost:4318, added in Lab 1)
+  │                             └── traces and derived GenAI metrics ──► Dynatrace
   │
   └── Chat completions ───────────────► LiteLLM gateway ──► Amazon Bedrock
                                          (Nova Micro, Nova Lite, Claude Haiku 5.5)
@@ -140,19 +141,22 @@ Part of the observability stack is already in place before Lab 1.
 - OpenTelemetry logging to Dynatrace, exported to `{DT_ENDPOINT}/v1/logs` with `Api-Token` authentication, using a batch processor and the resource attribute `service.name = ai-chat-service-{ATTENDEE_ID}`
 - FastAPI instrumentation, which starts exporting HTTP spans once Lab 1 adds a tracer provider
 - `@chain_step` and `@retriever_step` decorators on the RAG pipeline functions. They use the OpenInference tracer when there is one and do nothing otherwise
-- `record_response_model()` in `app/main.py`, which adds `gen_ai.response.model` to the LLM spans. OpenInference's LangChain instrumentation does not record it, and the token and cost queries in Labs 2 to 4 group by it
+- An OpenTelemetry Collector setup in `collector/`: `install.sh` downloads a pinned, checksum-verified build of the Dynatrace Bindplane distribution (the Codespace setup runs it), `run.sh` starts it with `DT_ENDPOINT` and `DT_API_TOKEN` from `.env`, and `config.yaml` defines what it does
 
 **Added by the attendee in Lab 1:**
 
 - Uncommenting the two `openinference` packages in `app/requirements.txt`
-- Creating an OpenInference tracer provider with the attendee service name, the Dynatrace OTLP endpoint and the API token, with `gen_ai.*` attributes enabled
+- Starting the Collector in a second terminal with `bash collector/run.sh`
+- Creating an OpenInference tracer provider with the attendee service name and `gen_ai.*` attributes enabled, exporting spans to the Collector at `http://localhost:4318`
 - Instrumenting LangChain with `LangChainInstrumentor`
 
 If OpenInference is not set up, the application still runs. The decorators fall back to no-ops and no spans are exported, so only logs reach Dynatrace until Lab 1 is complete.
 
 Once tracing is active, the `POST /chat` span also records the user question, the selected model, the RAG setting and the error-simulation setting.
 
-OpenInference sends spans only. The `gen_ai.client.*` metrics that OpenLLMetry used to send no longer arrive, so check the AI Observability app's token and cost tiles in your tenant before a session. The labs' own queries read spans and are not affected.
+The Collector follows Dynatrace's OpenInference examples. It sets `gen_ai.response.model` from `gen_ai.request.model`, because OpenInference's LangChain instrumentation does not record it and the token and cost queries in Labs 2 to 4 group by it. It removes `llm.*` attributes that repeat a `gen_ai.*` attribute. And it derives `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` from the spans, because OpenInference sends spans only and the AI Observability app's token, latency and cost tiles read these metrics.
+
+The application's logs still go straight to Dynatrace through the log exporter that is configured in the repository.
 
 ---
 
@@ -241,7 +245,7 @@ Attendees choose their own Workshop ID, so nothing per-attendee needs preparing.
 
 Rotate the gateway key and the Dynatrace tokens after each session, and prefer a dedicated playground tenant.
 
-> Token scopes, gateway deployment and the Lab 4 Grail pricing lookup are not visible from this repository. Keep those in the instructor guide.
+> The workshop access token (`DT_API_TOKEN`) must allow trace, metric and log ingestion: `openTelemetryTrace.ingest`, `metrics.ingest` and `logs.ingest`. Gateway deployment and the Lab 4 Grail pricing lookup are not visible from this repository. Keep those in the instructor guide.
 
 ---
 
@@ -259,6 +263,10 @@ app/
   eval_rag.py           Retrieval check (offline) and RAG on/off check (--llm)
   requirements.txt      Dependencies, with the openinference packages commented out for Lab 1
   static/index.html     Self-contained chat UI
+collector/
+  config.yaml           OpenTelemetry Collector configuration used from Lab 1
+  install.sh            Downloads the pinned Collector build and checks its checksum
+  run.sh                Starts the Collector with the Dynatrace values from .env
 docs/                   Published workshop guide
 ```
 
@@ -266,7 +274,7 @@ docs/                   Published workshop guide
 
 ## Troubleshooting
 
-**No traces in Dynatrace.** Traces appear only after Lab 1. Confirm that both `openinference` packages are uncommented and installed, that the OpenInference setup sits below the marker and after `load_dotenv()`, that `DT_ENDPOINT` ends with `/api/v2/otlp`, and that the exporter endpoint adds `/v1/traces`.
+**No traces in Dynatrace.** Traces appear only after Lab 1. Confirm that both `openinference` packages are uncommented and installed, that the OpenInference setup sits below the marker and after `load_dotenv()`, that the Collector is running in its own terminal (`bash collector/run.sh`) without `"level":"error"` lines, and that `DT_ENDPOINT` ends with `/api/v2/otlp`.
 
 **Logs but no spans.** Logs arrive before OpenInference is initialised. That is expected before Lab 1.
 
@@ -292,6 +300,7 @@ docs/                   Published workshop guide
 ## Acknowledgments
 
 - OpenInference (Arize)
+- OpenTelemetry Collector (Dynatrace Bindplane distribution)
 - Dynatrace
 - OpenTelemetry
 - LangChain and ChromaDB

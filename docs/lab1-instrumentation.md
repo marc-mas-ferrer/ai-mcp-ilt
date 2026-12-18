@@ -6,9 +6,15 @@ nav_order: 3
 
 # Lab 1: Instrumenting an AI Application with OpenInference
 
-**Duration:** ~15 minutes
+**Duration:** ~20 minutes
 
-In this lab, you will add OpenInference instrumentation to the sample RAG application and send its AI traces to Dynatrace.
+In this lab, you will add OpenInference instrumentation to the sample RAG application and send its AI traces to Dynatrace through an OpenTelemetry Collector.
+
+```text
+app/main.py (OpenInference)  ──►  OpenTelemetry Collector (localhost:4318)  ──►  Dynatrace
+```
+
+This is how Dynatrace recommends running OpenInference in production: the application sends its spans to a Collector, and the Collector holds the Dynatrace credentials and prepares the data for Dynatrace.
 
 The application already sends logs to Dynatrace. This is configured in the repository. What is missing is the AI telemetry: prompts, completions, token usage, and the structure of the RAG pipeline. That is what you add here.
 
@@ -18,7 +24,8 @@ By the end of this lab, you will be able to:
 
 - Explain how OpenInference extends OpenTelemetry for AI applications
 - Add OpenInference instrumentation to a Python application
-- Configure OTLP trace export to Dynatrace
+- Run an OpenTelemetry Collector that forwards traces and metrics to Dynatrace
+- Explain what the Collector adds to the data before Dynatrace receives it
 - Generate traces from RAG and direct LLM requests
 - Verify that the application is exporting telemetry successfully
 
@@ -76,13 +83,58 @@ OpenInference is installed
 
 ---
 
-## Step 2: Add Dynatrace Instrumentation
+## Step 2: Start the OpenTelemetry Collector
 
-### 2.1 Open the application
+The Collector runs in its own terminal, next to the application.
+
+### 2.1 Open a second terminal
+
+Select **Terminal → New Terminal**. Use this new terminal only for the Collector.
+
+### 2.2 Start the Collector
+
+From the repository root, run:
+
+```bash
+bash collector/run.sh
+```
+
+The Codespace downloaded the Collector during setup. If that download did not complete, this command downloads it now, which takes a moment.
+
+### 2.3 Check the startup output
+
+You should see:
+
+```text
+==============================================================
+ OpenTelemetry Collector
+==============================================================
+ Receives from: http://localhost:4318 (this Codespace only)
+ Sends to:      https://YOUR_ENV.live.dynatrace.com/api/v2/otlp
+
+ Leave this terminal open. Press Ctrl+C to stop the Collector.
+==============================================================
+```
+
+followed by several lines of Collector log output, one per line in JSON. The Collector is ready when a line contains:
+
+```text
+"msg":"Everything is ready. Begin running and processing data."
+```
+
+**Leave this terminal open** for the rest of the workshop. If you close it, the Collector stops and your traces stop reaching Dynatrace.
+
+---
+
+## Step 3: Add Dynatrace Instrumentation
+
+Return to the first terminal for the rest of this lab.
+
+### 3.1 Open the application
 
 Open `app/main.py`.
 
-### 2.2 Find the instrumentation marker
+### 3.2 Find the instrumentation marker
 
 Near the top of the file, find:
 
@@ -99,7 +151,7 @@ Near the top of the file, find:
 # ---> ADD YOUR INSTRUMENTATION CODE HERE <---
 ```
 
-### 2.3 Replace the marker
+### 3.3 Replace the marker
 
 Replace only this line:
 
@@ -117,42 +169,35 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-# Read the Dynatrace configuration loaded from .env
+# The service name identifies your application in Dynatrace
 ATTENDEE_ID = os.getenv("ATTENDEE_ID", "workshop-attendee")
-DT_ENDPOINT = os.getenv("DT_ENDPOINT")
-DT_API_TOKEN = os.getenv("DT_API_TOKEN")
+SERVICE_NAME = f"ai-chat-service-{ATTENDEE_ID}"
 
-# Initialise OpenInference only when the required Dynatrace values are present
-if DT_ENDPOINT and DT_API_TOKEN:
-    # Record the gen_ai.* attributes that Dynatrace AI Observability reads
-    trace_config = TraceConfig(enable_genai_semconv=True)
+# The OpenTelemetry Collector that you started in Step 2
+COLLECTOR_ENDPOINT = "http://localhost:4318"
 
-    # The service name identifies your application in Dynatrace
-    tracer_provider = TracerProvider(
-        resource=Resource.create({"service.name": f"ai-chat-service-{ATTENDEE_ID}"}),
-        config=trace_config,
-    )
+# Record the gen_ai.* attributes that Dynatrace AI Observability reads
+trace_config = TraceConfig(enable_genai_semconv=True)
 
-    # Send the spans to Dynatrace over OTLP
-    span_exporter = OTLPSpanExporter(
-        endpoint=f"{DT_ENDPOINT}/v1/traces",
-        headers={"Authorization": f"Api-Token {DT_API_TOKEN}"},
-    )
-    tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
-    trace.set_tracer_provider(tracer_provider)
+tracer_provider = TracerProvider(
+    resource=Resource.create({"service.name": SERVICE_NAME}),
+    config=trace_config,
+)
 
-    # Create a span for every LangChain model call
-    LangChainInstrumentor().instrument(
-        tracer_provider=tracer_provider,
-        config=trace_config,
-    )
+# Send the spans to the Collector, which forwards them to Dynatrace
+span_exporter = OTLPSpanExporter(endpoint=f"{COLLECTOR_ENDPOINT}/v1/traces")
+tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
+trace.set_tracer_provider(tracer_provider)
 
-    print("OpenInference initialised")
-    print(f"   Service: ai-chat-service-{ATTENDEE_ID}")
-    print(f"   Endpoint: {DT_ENDPOINT}/v1/traces")
-else:
-    print("Dynatrace configuration not found")
-    print("   Check DT_ENDPOINT and DT_API_TOKEN in .env")
+# Create a span for every LangChain model call
+LangChainInstrumentor().instrument(
+    tracer_provider=tracer_provider,
+    config=trace_config,
+)
+
+print("OpenInference initialised")
+print(f"   Service: {SERVICE_NAME}")
+print(f"   Sending spans to the Collector at {COLLECTOR_ENDPOINT}")
 ```
 
 Save `app/main.py`.
@@ -161,9 +206,9 @@ Save `app/main.py`.
 
 ---
 
-## Step 3: Understand What You Added
+## Step 4: Understand What You Added
 
-Four things in that code are worth understanding before you continue.
+Five things in that setup are worth understanding before you continue.
 
 **The service name makes your telemetry findable.** `ATTENDEE_ID` comes from the `.env` file you configured in Lab 0, and it is used to build the service name:
 
@@ -173,23 +218,34 @@ ai-chat-service-{YOUR_ATTENDEE_ID}
 
 Every attendee sends data to the same Dynatrace environment, so this is how you filter for your own traces in Lab 2.
 
-**The authentication header uses `Api-Token`, not `Bearer`.** Dynatrace OTLP ingestion expects:
+**The application holds no Dynatrace credential.** It sends its spans to the Collector on `localhost:4318`, which only programs inside your Codespace can reach. The Collector adds the access token when it forwards the data. Its configuration, in `collector/config.yaml`, sends this header:
 
 ```text
 Authorization: Api-Token dt0c01...
 ```
 
-Do not change this to `Bearer`. The MCP platform token you will use in Lab 3 is a different credential with a different scheme, and swapping them is a common cause of a 401.
+Dynatrace OTLP ingestion expects `Api-Token`, not `Bearer`. The MCP platform token you will use in Lab 3 is a different credential with a different scheme, and swapping them is a common cause of a 401.
 
 **`enable_genai_semconv=True` makes the spans readable for Dynatrace.** OpenInference has its own attribute names, such as `llm.model_name`. Dynatrace AI Observability reads the OpenTelemetry `gen_ai.*` names instead, such as `gen_ai.request.model`. This option writes the `gen_ai.*` attributes next to the OpenInference ones. Without it, spans still arrive, but the token and cost queries in Lab 2 find nothing.
 
 **The tracer provider also switches on the pipeline spans.** The RAG functions in `app/main.py` already have `@chain_step` and `@retriever_step` decorators, which do nothing until an OpenInference tracer provider exists. Your code provides one, so each pipeline step now becomes a span, and so does each HTTP request. This is why the code has to run before the rest of the file.
 
+**The Collector prepares the data for Dynatrace.** OpenInference covers the application side. The Collector fills the remaining gaps before the data leaves the Codespace:
+
+| What the Collector does | Why |
+|---|---|
+| Sets `gen_ai.response.model` from `gen_ai.request.model` | OpenInference's LangChain instrumentation does not record which model answered, and the cost queries in Lab 2 group by it |
+| Removes OpenInference `llm.*` attributes that repeat a `gen_ai.*` attribute | Each prompt, answer and token count is stored once |
+| Derives the metrics `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` from the model-call spans | OpenInference sends spans only, and the AI Observability app charts token usage, cost and latency from these two metrics |
+| Adds the Dynatrace endpoint and access token | The application never needs a credential |
+
+The logs follow a different path: the application's log exporter, configured in the repository, still sends them to Dynatrace directly.
+
 ---
 
-## Step 4: Start the Instrumented Application
+## Step 5: Start the Instrumented Application
 
-### 4.1 Check the Python syntax
+### 5.1 Check the Python syntax
 
 Before starting the application, run:
 
@@ -199,41 +255,35 @@ python -m py_compile app/main.py
 
 No output means that the Python syntax is valid.
 
-### 4.2 Start the application
+### 5.2 Start the application
+
+In the first terminal, run:
 
 ```bash
 python app/main.py
 ```
 
-### 4.3 Check the startup output
+### 5.3 Check the startup output
 
-The new line to look for is:
+The new lines to look for are:
 
 ```text
 OpenInference initialised
    Service: ai-chat-service-{YOUR_ATTENDEE_ID}
-   Endpoint: https://YOUR_ENV.live.dynatrace.com/api/v2/otlp/v1/traces
+   Sending spans to the Collector at http://localhost:4318
 ```
 
 You should also still see the lines that were there in Lab 0, including the logging and FastAPI instrumentation messages, `RAG initialized successfully` and `Uvicorn running on http://0.0.0.0:8000`.
 
-Do not continue if the application reports:
-
-```text
-Dynatrace configuration not found
-```
-
-That message means `DT_ENDPOINT` or `DT_API_TOKEN` is missing from `.env`.
-
 ---
 
-## Step 5: Generate Trace Data
+## Step 6: Generate Trace Data
 
-### 5.1 Open the chat interface
+### 6.1 Open the chat interface
 
 The Codespace forwards port 8000 and opens the chat interface automatically. If the tab is no longer open, use the **Ports** tab and select the globe icon for port 8000.
 
-### 5.2 Generate RAG traces
+### 6.2 Generate RAG traces
 
 Make sure **Use Knowledge Base (RAG)** is enabled, and send these questions (they are also the suggestion buttons above the chat box):
 
@@ -246,7 +296,7 @@ How do I add OpenInference to this app?
 
 Each answer should show a green **Grounded in N workshop sources** label.
 
-### 5.3 Generate a direct LLM trace
+### 6.3 Generate a direct LLM trace
 
 Disable **Use Knowledge Base (RAG)** and send two of the same questions again:
 
@@ -257,7 +307,7 @@ How do I add OpenInference to this app?
 
 These answers show an amber **General model knowledge** label. Compare them with the RAG answers in the next step.
 
-### 5.4 Compare the two modes
+### 6.4 Compare the two modes
 
 | RAG enabled | RAG disabled |
 |---|---|
@@ -289,13 +339,14 @@ The two questions you just asked in both modes, **Explain Grail and DQL** and **
 
 ---
 
-## Step 6: Check for Export Errors
+## Step 7: Check for Export Errors
 
-Review the terminal after generating the requests.
+Neither terminal prints a message for every successful export, so the useful check is the absence of repeated errors.
 
-The application does not print a success message for every exported batch, so the useful check is the absence of repeated errors. Look for messages containing `401`, `403`, `404`, `OTLP` or `export`.
+- **The Collector terminal** shows problems between the Collector and Dynatrace. Look for lines with `"level":"error"`, for example `Exporting failed` with `401`, `403` or `404`.
+- **The application terminal** shows problems between the application and the Collector. Look for lines that start with `WARNING opentelemetry` or `ERROR opentelemetry`, such as `Failed to export span batch`.
 
-If no export errors appear, continue to the checkpoint.
+If neither terminal shows repeated errors, continue to the checkpoint.
 
 ---
 
@@ -308,10 +359,11 @@ Work through these before moving on. If every item is true, you are ready for La
 
 - Both `openinference` packages are enabled in `app/requirements.txt`, and the OpenTelemetry packages were left untouched
 - `pip install -r app/requirements.txt` completed successfully
+- The Collector is running in its own terminal and printed `Everything is ready`
 - The instrumentation code is in `app/main.py` and `python -m py_compile app/main.py` reports no errors
 - The application prints `OpenInference initialised` with your attendee ID in the service name
 - You generated at least three RAG requests and one request with RAG disabled
-- No repeated OTLP export errors appear in the terminal
+- No repeated export errors appear in either terminal
 
 <div class="checkpoint-actions" markdown="1">
 [Something isn't working](#troubleshooting){: .ws-btn-secondary }
@@ -365,48 +417,76 @@ If it fails again, the Codespace's network connection is the problem, and retryi
 </details>
 
 <details markdown="1">
-<summary>Dynatrace configuration not found</summary>
+<summary>The Collector reports that DT_ENDPOINT or DT_API_TOKEN is not set</summary>
 
-Open `.env` and confirm that both fields contain values:
+`collector/run.sh` reads both values from `.env`. Open `.env` and confirm that both fields contain values:
 
 ```text
 DT_ENDPOINT=https://YOUR_ENV.live.dynatrace.com/api/v2/otlp
 DT_API_TOKEN=dt0c01....
 ```
 
-Then stop and restart the application.
+`DT_ENDPOINT` must end with `/api/v2/otlp`. Then run `bash collector/run.sh` again.
 
 </details>
 
 <details markdown="1">
-<summary>401 Unauthorized</summary>
+<summary>The Collector download fails</summary>
 
-Check:
+Errors from `curl`, or a message that the download does not match its checksum, mean that your Codespace could not download the Collector completely. Run `bash collector/run.sh` again. If it fails a second time, follow the advice in **pip install fails with network errors** above.
 
-- The value of `DT_API_TOKEN`
+</details>
+
+<details markdown="1">
+<summary>The application cannot reach the Collector</summary>
+
+Lines like these in the application terminal mean that the Collector is not running:
+
+```text
+WARNING opentelemetry.exporter.otlp.proto.http.trace_exporter: Transient error HTTPConnectionPool(host='localhost', port=4318): Max retries exceeded ... Connection refused
+ERROR opentelemetry.exporter.otlp.proto.http.trace_exporter: Failed to export span batch due to timeout, max retries or shutdown.
+```
+
+The chat keeps working, but the traces of those requests are lost.
+
+Open a second terminal and run `bash collector/run.sh`, as in Step 2. Traces from the requests you send after that reach Dynatrace.
+
+</details>
+
+<details markdown="1">
+<summary>401 Unauthorized in the Collector terminal</summary>
+
+The Collector logs `Exporting failed` with `HTTP Status Code 401`. Check:
+
+- The value of `DT_API_TOKEN` in `.env`
 - That no spaces or quotation marks surround the token
-- That the header uses `Api-Token`, not `Bearer`
+- That the `Authorization` header in `collector/config.yaml` still uses `Api-Token`, not `Bearer`
 
-Do not print or share the complete token in the workshop chat.
-
-</details>
-
-<details markdown="1">
-<summary>403 Forbidden</summary>
-
-The token may be valid but missing the required ingestion permission. Ask the instructor to verify the token scopes.
+After fixing `.env`, stop the Collector with **Ctrl+C** and run `bash collector/run.sh` again. Do not print or share the complete token in the workshop chat.
 
 </details>
 
 <details markdown="1">
-<summary>404 Not Found</summary>
+<summary>403 Forbidden in the Collector terminal</summary>
 
-Two parts of the address have to be right:
+The token may be valid but missing an ingestion permission. The Collector sends traces and metrics, so the token needs the `openTelemetryTrace.ingest` and `metrics.ingest` scopes. Ask the instructor to verify the token scopes.
 
-- `DT_ENDPOINT` in `.env` ends with `/api/v2/otlp` and nothing after it
-- The exporter in `app/main.py` adds the trace path: `endpoint=f"{DT_ENDPOINT}/v1/traces"`
+</details>
 
-The startup output shows the result. It should end with `/api/v2/otlp/v1/traces`.
+<details markdown="1">
+<summary>404 Not Found in the Collector terminal</summary>
+
+Confirm that `DT_ENDPOINT` in `.env` ends with `/api/v2/otlp` and has nothing after it. The Collector adds `/v1/traces` and `/v1/metrics` itself. Then restart the Collector.
+
+</details>
+
+<details markdown="1">
+<summary>address already in use</summary>
+
+Another copy of the program is already running.
+
+- For port `4318`, a Collector is already running in another terminal. Use that one, or stop it with **Ctrl+C** before starting a new one.
+- For port `8000`, the application is already running in another terminal. Stop it with **Ctrl+C**, then start it again.
 
 </details>
 
@@ -417,7 +497,7 @@ Run `python -m py_compile app/main.py` and check that:
 
 - The instrumentation code was inserted where the marker was, after `load_dotenv()`
 - Every opening parenthesis has a closing parenthesis
-- The `if` and `else` blocks use consistent indentation
+- The indentation of the pasted code was not changed
 - The original application code was not deleted
 
 </details>
@@ -427,7 +507,8 @@ Run `python -m py_compile app/main.py` and check that:
 
 - Generate several new chat requests.
 - Confirm that the application printed `OpenInference initialised`.
-- Check the terminal for exporter errors.
+- Confirm that the Collector terminal is still open and printed `Everything is ready`.
+- Check both terminals for export errors.
 - Confirm that the service name contains the correct attendee ID.
 - Expand the time range in Dynatrace and refresh.
 
@@ -455,7 +536,7 @@ FastAPI instrumentation, LangChain instrumentation and the pipeline decorators e
 
 ## Excellent Work
 
-You have instrumented the application and generated both RAG and direct LLM traces.
+You have instrumented the application, routed its telemetry through an OpenTelemetry Collector, and generated both RAG and direct LLM traces.
 
 In Lab 2, you will examine the trace hierarchy, inspect model calls, analyse token usage, and estimate model cost.
 

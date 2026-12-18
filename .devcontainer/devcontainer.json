@@ -37,6 +37,10 @@
     "8000": {
       "label": "🤖 AI Chat UI",
       "onAutoForward": "openBrowser"
+    },
+    "4318": {
+      "label": "OpenTelemetry Collector (local only)",
+      "onAutoForward": "ignore"
     }
   }
 }

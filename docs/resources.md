@@ -33,6 +33,9 @@ Use this page as a reference for the technologies, configuration, DQL queries, a
 |---|---|
 | OpenInference repository | [Arize-ai/openinference](https://github.com/Arize-ai/openinference) |
 | OpenInference documentation | [openinf.dev](https://openinf.dev/) |
+| OpenTelemetry Collector | [Collector documentation](https://opentelemetry.io/docs/collector/) |
+| Dynatrace Bindplane Collector | [Dynatrace Bindplane distribution](https://docs.dynatrace.com/latest/ingest/bindplane) |
+| Dynatrace OpenInference examples | [Amazon Bedrock with OpenInference](https://github.com/dynatrace-oss/dynatrace-ai-agent-instrumentation-examples/tree/main/aws-bedrock/openinference) |
 | OpenTelemetry Python | [OTel Python](https://opentelemetry.io/docs/languages/python/) |
 | OTLP specification | [OTLP spec](https://opentelemetry.io/docs/specs/otlp/) |
 | GenAI semantic conventions | [GenAI conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) |
@@ -63,12 +66,14 @@ GitHub Codespace
     ├── LangChain RAG pipeline
     ├── Local deterministic vectoriser (384 dimensions, in-process)
     ├── Local ChromaDB vector store (in memory)
-    ├── OpenTelemetry logging and FastAPI instrumentation
-    └── OpenInference instrumentation (added in Lab 1)
-             │
-             ├── OTLP traces and logs ──► Dynatrace
-             │
-             └── Chat requests ─────────► LiteLLM gateway
+    ├── OpenTelemetry logging ──────────────────► Dynatrace (logs)
+    ├── FastAPI and OpenInference instrumentation (added in Lab 1)
+    │        │
+    │        └── OTLP traces ──► OpenTelemetry Collector (localhost:4318, added in Lab 1)
+    │                                   │
+    │                                   └── traces and derived metrics ──► Dynatrace
+    │
+    └── Chat requests ──────────────────────────► LiteLLM gateway
                                                 │
                                                 ▼
                                       Amazon Bedrock
@@ -110,6 +115,9 @@ Do not commit `.env` or copy token values into documentation.
 # Apply your personalised configuration (the attendee ID is required)
 bash .devcontainer/configure.sh --attendee-id=YOUR_WORKSHOP_ID
 
+# Start the OpenTelemetry Collector (Lab 1 onwards, in its own terminal)
+bash collector/run.sh
+
 # Start the application
 python app/main.py
 
@@ -119,6 +127,7 @@ python -m py_compile app/main.py
 # Validate the shell scripts
 bash -n .devcontainer/setup.sh
 bash -n .devcontainer/configure.sh
+bash -n collector/run.sh
 ```
 
 After running `configure.sh`, reload VS Code with **Developer: Reload Window**.
@@ -126,6 +135,14 @@ After running `configure.sh`, reload VS Code with **Developer: Reload Window**.
 ---
 
 ## Dynatrace Instrumentation Reference
+
+Start the OpenTelemetry Collector in its own terminal:
+
+```bash
+bash collector/run.sh
+```
+
+Then add this to `app/main.py`, at the Lab 1 marker:
 
 ```python
 import os
@@ -137,53 +154,59 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-# Read the Dynatrace configuration loaded from .env
+# The service name identifies your application in Dynatrace
 ATTENDEE_ID = os.getenv("ATTENDEE_ID", "workshop-attendee")
-DT_ENDPOINT = os.getenv("DT_ENDPOINT")
-DT_API_TOKEN = os.getenv("DT_API_TOKEN")
+SERVICE_NAME = f"ai-chat-service-{ATTENDEE_ID}"
 
-# Initialise OpenInference only when the required Dynatrace values are present
-if DT_ENDPOINT and DT_API_TOKEN:
-    # Record the gen_ai.* attributes that Dynatrace AI Observability reads
-    trace_config = TraceConfig(enable_genai_semconv=True)
+# The OpenTelemetry Collector that you started in Step 2
+COLLECTOR_ENDPOINT = "http://localhost:4318"
 
-    # The service name identifies your application in Dynatrace
-    tracer_provider = TracerProvider(
-        resource=Resource.create({"service.name": f"ai-chat-service-{ATTENDEE_ID}"}),
-        config=trace_config,
-    )
+# Record the gen_ai.* attributes that Dynatrace AI Observability reads
+trace_config = TraceConfig(enable_genai_semconv=True)
 
-    # Send the spans to Dynatrace over OTLP
-    span_exporter = OTLPSpanExporter(
-        endpoint=f"{DT_ENDPOINT}/v1/traces",
-        headers={"Authorization": f"Api-Token {DT_API_TOKEN}"},
-    )
-    tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
-    trace.set_tracer_provider(tracer_provider)
+tracer_provider = TracerProvider(
+    resource=Resource.create({"service.name": SERVICE_NAME}),
+    config=trace_config,
+)
 
-    # Create a span for every LangChain model call
-    LangChainInstrumentor().instrument(
-        tracer_provider=tracer_provider,
-        config=trace_config,
-    )
+# Send the spans to the Collector, which forwards them to Dynatrace
+span_exporter = OTLPSpanExporter(endpoint=f"{COLLECTOR_ENDPOINT}/v1/traces")
+tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
+trace.set_tracer_provider(tracer_provider)
 
-    print("OpenInference initialised")
-    print(f"   Service: ai-chat-service-{ATTENDEE_ID}")
-    print(f"   Endpoint: {DT_ENDPOINT}/v1/traces")
-else:
-    print("Dynatrace configuration not found")
-    print("   Check DT_ENDPOINT and DT_API_TOKEN in .env")
+# Create a span for every LangChain model call
+LangChainInstrumentor().instrument(
+    tracer_provider=tracer_provider,
+    config=trace_config,
+)
+
+print("OpenInference initialised")
+print(f"   Service: {SERVICE_NAME}")
+print(f"   Sending spans to the Collector at {COLLECTOR_ENDPOINT}")
 ```
 
 | Item | Value |
 |---|---|
 | Service name | `ai-chat-service-{YOUR_ATTENDEE_ID}` |
-| OTLP endpoint | `DT_ENDPOINT` must end with `/api/v2/otlp`; the trace exporter adds `/v1/traces` |
+| Application trace endpoint | `http://localhost:4318/v1/traces`, the OpenTelemetry Collector |
+| Collector configuration | `collector/config.yaml` |
+| Dynatrace OTLP endpoint | `DT_ENDPOINT` must end with `/api/v2/otlp`; the Collector adds `/v1/traces` and `/v1/metrics` |
 | GenAI attributes | `enable_genai_semconv=True`, so spans carry the `gen_ai.*` attributes that Dynatrace reads |
-| Ingest authentication | `Authorization: Api-Token dt0c01...` |
+| Ingest authentication | `Authorization: Api-Token dt0c01...`, sent by the Collector and the log exporter |
 | MCP authentication | `Bearer dt0s16...`, a separate credential |
 
 Logging is configured in the repository and runs before Lab 1. The OpenInference setup above is what adds traces and AI-specific telemetry.
+
+### What the Collector does
+
+| Step | Purpose |
+|---|---|
+| Sets `gen_ai.response.model` from `gen_ai.request.model` | OpenInference's LangChain instrumentation does not record the response model |
+| Removes `llm.*` attributes that repeat a `gen_ai.*` attribute | Each prompt, answer and token count is stored once |
+| Derives `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` | OpenInference sends spans only; the AI Observability app charts these metrics |
+| Sends spans and metrics to `DT_ENDPOINT` with the access token | The application holds no Dynatrace credential |
+
+The workshop uses version v1.5.1 of the Dynatrace Bindplane distribution of the Collector, because it includes the connectors that derive the metrics. `collector/install.sh` downloads it and checks its published checksum.
 
 ---
 
@@ -429,9 +452,9 @@ The workshop uses two different Dynatrace tokens, and they are not interchangeab
 | Environment variable | `DT_API_TOKEN` |
 | Prefix | `dt0c01.` |
 | Authentication | `Api-Token` |
-| Used by | OpenTelemetry trace and log exporters |
+| Used by | The OpenTelemetry Collector (traces and metrics) and the application's log exporter (logs) |
 
-The workshop application sends traces and logs, so a Classic access token needs the `openTelemetryTrace.ingest` and `logs.ingest` scopes. Dynatrace also accepts a platform token with the `openpipeline:traces:ingest` and `openpipeline:logs:ingest` scopes, but that token uses the `Bearer` scheme, so the workshop code would have to change. See [Get started with OpenInference](https://docs.dynatrace.com/latest/observe/get-started/openinference).
+The workshop sends traces, metrics and logs, so a Classic access token needs the `openTelemetryTrace.ingest`, `metrics.ingest` and `logs.ingest` scopes. Dynatrace also accepts a platform token with the `openpipeline:traces:ingest`, `openpipeline:metrics:ingest` and `openpipeline:logs:ingest` scopes, but that token uses the `Bearer` scheme, so the Collector configuration and the log exporter would have to change. See [Get started with OpenInference](https://docs.dynatrace.com/latest/observe/get-started/openinference).
 
 ### MCP platform token
 
@@ -516,9 +539,9 @@ Copy the key again, save `.env`, rerun `configure.sh --attendee-id=YOUR_WORKSHOP
 
 ### No traces appear
 
-Traces only appear after Lab 1. Check that both `openinference` packages are installed, the application printed `OpenInference initialised` at startup, `DT_ENDPOINT` ends with `/api/v2/otlp`, the application processed recent requests, and the Dynatrace timeframe includes them.
+Traces only appear after Lab 1. Check that both `openinference` packages are installed, the application printed `OpenInference initialised` at startup, the Collector is running in its own terminal without `"level":"error"` lines, `DT_ENDPOINT` ends with `/api/v2/otlp`, the application processed recent requests, and the Dynatrace timeframe includes them.
 
-Logs arrive before Lab 1, because log export is configured in the repository. Spans, including the HTTP spans, do not: they need the tracer provider that you add in Lab 1.
+Logs arrive before Lab 1, because log export is configured in the repository. Spans, including the HTTP spans, do not: they need the tracer provider and the Collector that you add in Lab 1.
 
 ### Lookup queries return no records
 

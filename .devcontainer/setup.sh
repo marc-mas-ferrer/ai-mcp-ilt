@@ -30,6 +30,17 @@ if [ "${1:-}" = "--steps" ]; then
   python -m pip install -r "$REPO_DIR/app/requirements.txt"
   echo "Python dependencies installed."
 
+  # Lab 1 runs this Collector. Download it now so Lab 1 does not wait for it.
+  # A failed download does not fail the setup: collector/run.sh retries it.
+  echo ""
+  echo "Downloading the OpenTelemetry Collector for Lab 1..."
+  if bash "$REPO_DIR/collector/install.sh" >/dev/null; then
+    echo "OpenTelemetry Collector ready."
+  else
+    echo "WARNING: the OpenTelemetry Collector could not be downloaded now."
+    echo "         Lab 1 downloads it again when you start it."
+  fi
+
   if [ ! -f "$ENV_FILE" ]; then
     echo ""
     echo "Creating the guided .env configuration file..."

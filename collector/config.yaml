@@ -1,0 +1,164 @@
+# OpenTelemetry Collector configuration for the workshop.
+#
+# The application sends its spans here, to localhost:4318, and never sees a
+# Dynatrace credential. The Collector:
+#   1. fills in gen_ai.response.model, which OpenInference does not record
+#   2. removes OpenInference llm.* attributes that duplicate a gen_ai.* attribute
+#   3. derives the two metrics that Dynatrace AI Observability charts:
+#      gen_ai.client.token.usage and gen_ai.client.operation.duration
+#   4. sends spans and metrics to Dynatrace with the workshop access token
+#
+# Based on the Amazon Bedrock OpenInference example from Dynatrace:
+# https://github.com/dynatrace-oss/dynatrace-ai-agent-instrumentation-examples/tree/main/aws-bedrock/openinference
+#
+# DT_ENDPOINT and DT_API_TOKEN come from .env (collector/run.sh loads them).
+# DT_ENDPOINT already ends in /api/v2/otlp; the exporter adds /v1/traces and
+# /v1/metrics itself.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        # Only programs inside this Codespace can send to the Collector.
+        endpoint: localhost:4318
+
+processors:
+  # OpenInference GenAI attributes do not include reasoning tokens, so copy
+  # them from the OpenInference attribute. Runs before the clean-up below.
+  transform/reasoning_tokens:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(span.attributes["gen_ai.usage.reasoning.output_tokens"], span.attributes["llm.token_count.completion_details.reasoning"]) where span.attributes["llm.token_count.completion_details.reasoning"] != nil and span.attributes["gen_ai.usage.reasoning.output_tokens"] == nil
+
+  # OpenInference's LangChain instrumentation records the model it called, but
+  # not the model that answered. Use the request model as the response model.
+  transform/response_model:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - >-
+            set(span.attributes["gen_ai.response.model"],
+            span.attributes["gen_ai.request.model"]) where
+            span.attributes["gen_ai.request.model"] != nil and
+            span.attributes["gen_ai.response.model"] == nil
+
+  # Remove OpenInference llm.* attributes whose gen_ai.* counterpart is set, so
+  # each prompt, answer and token count is stored once. llm.* attributes without
+  # a counterpart (such as llm.invocation_parameters) are kept.
+  transform/drop_duplicate_llm_attrs:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - delete_key(span.attributes, "llm.token_count.prompt") where span.attributes["gen_ai.usage.input_tokens"] != nil
+          - delete_key(span.attributes, "llm.token_count.completion") where span.attributes["gen_ai.usage.output_tokens"] != nil
+          - delete_key(span.attributes, "llm.token_count.prompt_details.cache_read") where span.attributes["gen_ai.usage.cache_read.input_tokens"] != nil
+          - delete_key(span.attributes, "llm.token_count.prompt_details.cache_write") where span.attributes["gen_ai.usage.cache_write.input_tokens"] != nil
+          - delete_key(span.attributes, "llm.token_count.completion_details.reasoning") where span.attributes["gen_ai.usage.reasoning.output_tokens"] != nil
+          - delete_key(span.attributes, "llm.model_name") where span.attributes["gen_ai.request.model"] != nil
+          - delete_key(span.attributes, "llm.provider") where span.attributes["gen_ai.provider.name"] != nil
+          - delete_key(span.attributes, "llm.system") where span.attributes["gen_ai.provider.name"] != nil
+          - delete_key(span.attributes, "llm.finish_reason") where span.attributes["gen_ai.response.finish_reasons"] != nil
+          - delete_matching_keys(span.attributes, "^llm\\.input_messages\\..*") where span.attributes["gen_ai.input.messages"] != nil
+          - delete_matching_keys(span.attributes, "^llm\\.output_messages\\..*") where span.attributes["gen_ai.output.messages"] != nil
+          - delete_matching_keys(span.attributes, "^llm\\.tools\\..*") where span.attributes["gen_ai.tool.definitions"] != nil
+
+  batch:
+    send_batch_size: 512
+    timeout: 5s
+
+  # Keep only model-call spans. Used on the metrics branch only, so every span
+  # still reaches Dynatrace through the traces pipeline.
+  filter/genai_only:
+    error_mode: ignore
+    traces:
+      span:
+        - span.attributes["gen_ai.request.model"] == nil
+
+connectors:
+  # gen_ai.client.operation.duration (seconds), from the duration of each
+  # model-call span.
+  span_metrics:
+    namespace: gen_ai.client.operation
+    # Dynatrace accepts OTLP metrics with delta temporality only.
+    aggregation_temporality: AGGREGATION_TEMPORALITY_DELTA
+    histogram:
+      unit: s
+      explicit:
+        buckets: [100ms, 250ms, 500ms, 1s, 2s, 5s, 10s, 30s, 60s]
+    dimensions:
+      - name: gen_ai.request.model
+      - name: gen_ai.response.model
+      - name: gen_ai.provider.name
+      - name: gen_ai.operation.name
+    metrics_flush_interval: 15s
+
+  # gen_ai.client.token.usage, from the token counts on each model-call span.
+  # Two definitions share the metric name; gen_ai.token.type tells them apart.
+  # service.name is kept as a resource attribute.
+  signal_to_metrics:
+    spans:
+      - name: gen_ai.client.token.usage
+        description: "Number of tokens used per LLM call, by direction"
+        unit: "{token}"
+        conditions:
+          - span.attributes["gen_ai.usage.input_tokens"] != nil
+        sum:
+          value: Int(span.attributes["gen_ai.usage.input_tokens"])
+          monotonic: true
+        attributes:
+          - key: gen_ai.token.type
+            default_value: input
+          - key: gen_ai.request.model
+          - key: gen_ai.response.model
+          - key: gen_ai.provider.name
+          - key: gen_ai.operation.name
+      - name: gen_ai.client.token.usage
+        description: "Number of tokens used per LLM call, by direction"
+        unit: "{token}"
+        conditions:
+          - span.attributes["gen_ai.usage.output_tokens"] != nil
+        sum:
+          value: Int(span.attributes["gen_ai.usage.output_tokens"])
+          monotonic: true
+        attributes:
+          - key: gen_ai.token.type
+            default_value: output
+          - key: gen_ai.request.model
+          - key: gen_ai.response.model
+          - key: gen_ai.provider.name
+          - key: gen_ai.operation.name
+
+exporters:
+  otlp_http/dynatrace:
+    endpoint: "${env:DT_ENDPOINT}"
+    headers:
+      Authorization: "Api-Token ${env:DT_API_TOKEN}"
+
+service:
+  telemetry:
+    # The Collector's own metrics are not needed, and turning them off keeps
+    # port 8888 free.
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [transform/reasoning_tokens, transform/response_model, transform/drop_duplicate_llm_attrs, batch]
+      exporters: [otlp_http/dynatrace]
+    # A second copy of the same spans: keep the model calls and turn them into
+    # metrics. Separate from the pipeline above so the filter never drops a span
+    # from Distributed Tracing.
+    traces/genai_metrics:
+      receivers: [otlp]
+      processors: [transform/response_model, filter/genai_only, batch]
+      exporters: [span_metrics, signal_to_metrics]
+    metrics:
+      receivers: [otlp, span_metrics, signal_to_metrics]
+      exporters: [otlp_http/dynatrace]
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_http/dynatrace]

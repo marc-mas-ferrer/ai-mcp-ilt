@@ -67,6 +67,10 @@ with tracer.start_as_current_span("handle_request") as span:
 
 The packages are opentelemetry-sdk and opentelemetry-exporter-otlp-proto-http. The token needs the openTelemetryTrace.ingest scope. For logs, use OTLPLogExporter with the /v1/logs path and the logs.ingest scope; for metrics use the /v1/metrics path, the metrics.ingest scope and delta temporality.
 
+## The OpenTelemetry Collector in this workshop
+
+Dynatrace recommends sending OpenInference spans through an OpenTelemetry Collector, and the workshop does the same. Start it in its own terminal with bash collector/run.sh, before the app; its configuration is collector/config.yaml. It listens on localhost:4318 and forwards spans and metrics to DT_ENDPOINT with the header Authorization: Api-Token followed by DT_API_TOKEN, adding /v1/traces and /v1/metrics itself. On the way it sets gen_ai.response.model from gen_ai.request.model, removes llm.* attributes that repeat a gen_ai.* attribute, and derives the two metrics that the AI Observability app charts: gen_ai.client.token.usage and gen_ai.client.operation.duration, with delta temporality. The workshop uses the Dynatrace Bindplane distribution of the Collector, because it includes the connectors that derive these metrics.
+
 ## OpenTelemetry in this workshop app
 
-The app already exports logs with the OTLP log exporter, so logs reach Dynatrace before Lab 1. FastAPI is instrumented too, but its HTTP spans are only exported once a tracer provider exists. In Lab 1 you add that tracer provider together with OpenInference, which builds on OpenTelemetry to add the AI-specific spans: the RAG pipeline, retrieval and LLM calls.
+The app already exports logs with the OTLP log exporter, so logs reach Dynatrace before Lab 1. FastAPI is instrumented too, but its HTTP spans are only exported once a tracer provider exists. In Lab 1 you add that tracer provider together with OpenInference, which builds on OpenTelemetry to add the AI-specific spans: the RAG pipeline, retrieval and LLM calls. The spans go to an OpenTelemetry Collector on localhost:4318, which forwards them to Dynatrace and derives the GenAI metrics from them.

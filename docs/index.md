@@ -54,7 +54,7 @@ nav_order: 1
 
 <ol class="home-agenda">
   <li><span class="home-agenda-time">15 min</span><div><a href="lab0-setup">Lab 0: Environment setup</a><p>Configure your GitHub Codespace.</p></div></li>
-  <li><span class="home-agenda-time">15 min</span><div><a href="lab1-instrumentation">Lab 1: AI instrumentation</a><p>Add OpenInference to the sample app.</p></div></li>
+  <li><span class="home-agenda-time">20 min</span><div><a href="lab1-instrumentation">Lab 1: AI instrumentation</a><p>Add OpenInference and an OpenTelemetry Collector to the sample app.</p></div></li>
   <li><span class="home-agenda-time">30 min</span><div><a href="lab2-explore-traces">Lab 2: Explore traces</a><p>Analyze AI traces in Dynatrace.</p></div></li>
   <li><span class="home-agenda-time">30 min</span><div><a href="lab3-dynatrace-mcp">Lab 3: Dynatrace MCP</a><p>Use MCP for agentic AI.</p></div></li>
   <li><span class="home-agenda-time">30 min</span><div><a href="lab4-automation">Lab 4: Workflow automation</a><p>Automate AI cost monitoring.</p></div></li>

@@ -96,6 +96,17 @@ if DT_ENDPOINT and DT_API_TOKEN:
     otel_handler = LoggingHandler(level=logging.INFO, logger_provider=logger_provider)
     logging.getLogger().addHandler(otel_handler)
     logging.getLogger().setLevel(logging.INFO)
+
+    # The handler above sends log records to Dynatrace only. Also print
+    # OpenTelemetry warnings and errors here, so that a failed export (for
+    # example, when the OpenTelemetry Collector is not running) is visible in
+    # this terminal.
+    otel_console_handler = logging.StreamHandler()
+    otel_console_handler.setLevel(logging.WARNING)
+    otel_console_handler.setFormatter(
+        logging.Formatter("%(levelname)s %(name)s: %(message)s")
+    )
+    logging.getLogger("opentelemetry").addHandler(otel_console_handler)
     
     print("✅ OpenTelemetry Logging initialized - sending logs to Dynatrace")
 else:
@@ -485,39 +496,6 @@ class ChatBedrockViaLiteLLM(ChatOpenAI):
         params = super()._get_ls_params(stop=stop, **kwargs)
         params["ls_provider"] = "amazon_bedrock"
         return params
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        result = super()._generate(
-            messages, stop=stop, run_manager=run_manager, **kwargs
-        )
-        record_response_model(run_manager, result)
-        return result
-
-
-def record_response_model(run_manager, result) -> None:
-    """
-    Add the model that answered to the current LLM span.
-
-    OpenInference's LangChain instrumentation does not record a response model,
-    so gen_ai.response.model would be missing. The workshop's token and cost
-    queries group by it. OpenInference turns llm.response.model_name into
-    gen_ai.response.model when the span ends.
-
-    Does nothing before Lab 1. Telemetry must never break an answer, so any
-    failure here is ignored.
-    """
-    try:
-        from openinference.instrumentation.langchain import LangChainInstrumentor
-
-        instrumentor = LangChainInstrumentor()
-        if not instrumentor.is_instrumented_by_opentelemetry:
-            return
-        span = instrumentor.get_span(run_manager.run_id)
-        model_name = (result.llm_output or {}).get("model_name")
-        if span and model_name:
-            span.set_attribute("llm.response.model_name", model_name)
-    except Exception as exc:
-        logger.debug("Response model not recorded on the LLM span: %s", exc)
 
 
 _model_clients: dict = {}

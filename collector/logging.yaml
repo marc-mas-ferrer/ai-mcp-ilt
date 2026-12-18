@@ -1,0 +1,3 @@
+# Collector log output: print to the terminal that runs collector/run.sh.
+output: stdout
+level: info

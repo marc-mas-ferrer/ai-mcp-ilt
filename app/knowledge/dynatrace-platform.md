@@ -34,7 +34,7 @@ The modern Dynatrace platform is organised as apps that all read from Grail. Not
 
 ## Dynatrace for AI observability
 
-Dynatrace observes AI and LLM applications the same way it observes any other service. Instrumentation emits spans for workflows, retrieval and model calls, with prompts, completions, token usage, model names and latency as attributes. Teams use this to debug RAG pipelines, analyse token cost and caching, track errors and rate limits, and watch guardrails and evaluations. In this workshop the data arrives through OpenTelemetry and OpenInference.
+Dynatrace observes AI and LLM applications the same way it observes any other service. Instrumentation emits spans for workflows, retrieval and model calls, with prompts, completions, token usage, model names and latency as attributes. Teams use this to debug RAG pipelines, analyse token cost and caching, track errors and rate limits, and watch guardrails and evaluations. In this workshop the data arrives through OpenInference and an OpenTelemetry Collector.
 
 ## Application Security
 

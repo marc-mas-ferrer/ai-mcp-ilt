@@ -20,6 +20,9 @@ curl -X POST http://localhost:8000/chat \
 # Install dependencies
 pip install -r app/requirements.txt
 
+# Start the OpenTelemetry Collector (Lab 1 onwards; run in its own terminal)
+bash collector/run.sh
+
 # Build docs locally
 cd docs && bundle install && bundle exec jekyll serve
 ```
@@ -31,13 +34,25 @@ app/main.py          # FastAPI + LangChain RAG app (MAIN FILE attendees modify)
 app/knowledge/       # Markdown knowledge base (one file per topic, front-matter + ## sections)
 app/eval_rag.py      # Retrieval check: `python app/eval_rag.py` (offline), `--llm` for RAG on/off
 app/static/          # Chat UI (marked.js for markdown, highlight.js for code)
+collector/           # OpenTelemetry Collector: config.yaml, install.sh (pinned + checksum), run.sh
 docs/                # Jekyll GitHub Pages - lab guides (lab0-lab4)
 .devcontainer/       # Codespace config (Python 3.11, Node 20)
 ```
 
 ### LLM client and telemetry
 
-Chat models are Amazon Bedrock models (Nova Micro, Nova Lite, Claude Haiku 5.5) behind a LiteLLM gateway (OpenAI-compatible protocol). `ChatBedrockViaLiteLLM` (a `ChatOpenAI` subclass in `app/main.py`) makes OpenInference name LLM spans `ChatBedrockViaLiteLLM` and set `gen_ai.provider.name` to `aws.bedrock`, which it derives from `ls_provider = "amazon_bedrock"`. Its `_generate` also calls `record_response_model()`: OpenInference's LangChain instrumentation does not set `gen_ai.response.model`, and every token and cost query in Labs 2-4 groups by it, so do not remove that call. Create clients only through `make_chat_model()`. The intent task uses `intent_llm`; answers use the model selected per request.
+Chat models are Amazon Bedrock models (Nova Micro, Nova Lite, Claude Haiku 5.5) behind a LiteLLM gateway (OpenAI-compatible protocol). `ChatBedrockViaLiteLLM` (a `ChatOpenAI` subclass in `app/main.py`) makes OpenInference name LLM spans `ChatBedrockViaLiteLLM` and set `gen_ai.provider.name` to `aws.bedrock`, which it derives from `ls_provider = "amazon_bedrock"`. Create clients only through `make_chat_model()`. The intent task uses `intent_llm`; answers use the model selected per request.
+
+### Telemetry path
+
+From Lab 1 the app exports spans to an OpenTelemetry Collector at `http://localhost:4318` and holds no Dynatrace credential. Logs still go directly to Dynatrace from the app's log exporter. `collector/config.yaml` follows Dynatrace's OpenInference examples and must keep doing four things:
+
+- `transform/response_model` sets `gen_ai.response.model` from `gen_ai.request.model`. OpenInference's LangChain instrumentation does not record it, and every token and cost query in Labs 2-4 groups by it.
+- `transform/drop_duplicate_llm_attrs` removes `llm.*` attributes that repeat a `gen_ai.*` attribute.
+- The `span_metrics` and `signal_to_metrics` connectors derive `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` (delta temporality). The AI Observability app's token, latency and cost tiles read these metrics; OpenInference sends none.
+- `otlp_http/dynatrace` exports to `DT_ENDPOINT` with an `Api-Token` header.
+
+The Collector is the Dynatrace Bindplane distribution, because Dynatrace's standard Collector build lacks `signal_to_metrics`. The version is pinned in `collector/install.sh` with SHA-256 checksums; update both together.
 
 ### RAG Pipeline Flow (`app/main.py`)
 
@@ -61,7 +76,7 @@ knowledge files.
 |----------|----------------|-------|
 | `LLM_BASE_URL` | Must end with `/v1` | LiteLLM gateway |
 | `LLM_CHAT_MODEL` | `amazon-nova-lite` | Default answer model. LiteLLM alias for a Bedrock model; `LLM_INTENT_MODEL` (default `amazon-nova-micro`) classifies queries, `LLM_AVAILABLE_MODELS` feeds the UI dropdown |
-| `DT_ENDPOINT` | Must end with `/api/v2/otlp` | Common mistake to omit suffix. The trace and log exporters append `/v1/traces` and `/v1/logs` in code |
+| `DT_ENDPOINT` | Must end with `/api/v2/otlp` | Common mistake to omit suffix. The Collector appends `/v1/traces` and `/v1/metrics`; the app's log exporter appends `/v1/logs` |
 
 ## Code Patterns
 
@@ -136,9 +151,10 @@ Used in Lab 3 for practicing error investigation with Dynatrace MCP.
 |-------|-------|-----|
 | Chat returns "Failed to send message" on long responses | Default fetch timeout | UI has 2-min AbortController timeout |
 | Edits to `app/knowledge/` or `main.py` have no effect | Auto-reload is disabled | Stop and restart the app |
-| No prompt caching (`gen_ai.usage.cache_read_input_tokens` is 0 or missing) | The workshop's Bedrock models report cached tokens only when a request marks a cache point; the app does not | Expected. Add explicit cache points if caching becomes a lab topic |
+| No prompt caching (`gen_ai.usage.cache_read.input_tokens` is 0) | The workshop's Bedrock models report cached tokens only when a request marks a cache point; the app does not | Expected. Add explicit cache points if caching becomes a lab topic |
 | `gen_ai.*` attributes missing, only `llm.*` present | `enable_genai_semconv` not set | Pass `TraceConfig(enable_genai_semconv=True)` to both `TracerProvider` and `LangChainInstrumentor().instrument()` |
-| No `chroma.query` span, no `gen_ai.client.*` metrics | OpenInference has no ChromaDB instrumentation and sends spans only | Expected. Retrieval is covered by the `retrieve_documents` span |
+| No `chroma.query` span | OpenInference has no ChromaDB instrumentation | Expected. Retrieval is covered by the `retrieve_documents` span |
+| No traces, or empty token/latency/cost tiles in AI Observability | The Collector is not running | Start it with `bash collector/run.sh`; export failures are printed in the app terminal as `WARNING opentelemetry...` lines |
 | Deprecation warning on startup | `@app.on_event("startup")` | Use `lifespan` context manager |
 
 ## Protected Files

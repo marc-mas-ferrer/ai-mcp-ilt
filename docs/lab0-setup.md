@@ -246,7 +246,7 @@ FastAPI instrumented - HTTP endpoints will create trace spans
 RAG initialized successfully for attendee: {YOUR_ATTENDEE_ID}
    Vectoriser: local-hashing-384
    Knowledge files: 7
-   Documents indexed: 44
+   Documents indexed: 45
    Answer model: amazon-nova-lite
    Intent model: amazon-nova-micro
    Selectable models: amazon-nova-micro, amazon-nova-lite, claude-haiku-5-5

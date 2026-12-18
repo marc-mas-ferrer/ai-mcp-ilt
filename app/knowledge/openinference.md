@@ -10,7 +10,7 @@ OpenInference is an open-source project, created by Arize, that is built on Open
 
 ## What it captures
 
-The LangChain instrumentor hooks into LangChain's callbacks, so there is little or no change to application code. For each LLM call you get a span with the model, the prompt and completion, input and output token counts, and latency. Errors are recorded on the span. With GenAI semantic conventions enabled, the attributes include gen_ai.usage.input_tokens, gen_ai.usage.output_tokens, gen_ai.request.model, gen_ai.provider.name, gen_ai.input.messages and gen_ai.output.messages. OpenInference also writes its own attributes, such as openinference.span.kind (CHAIN, RETRIEVER or LLM) and llm.token_count.prompt. It sends spans only, not metrics, and it has no ChromaDB instrumentation, so vector search is covered by the app's own retrieve_documents span.
+The LangChain instrumentor hooks into LangChain's callbacks, so there is little or no change to application code. For each LLM call you get a span with the model, the prompt and completion, input and output token counts, and latency. Errors are recorded on the span. With GenAI semantic conventions enabled, the attributes include gen_ai.usage.input_tokens, gen_ai.usage.output_tokens, gen_ai.request.model, gen_ai.provider.name, gen_ai.input.messages and gen_ai.output.messages. OpenInference also writes its own attributes, such as openinference.span.kind (CHAIN, RETRIEVER or LLM) and llm.token_count.prompt. It sends spans only, not metrics, so in this workshop the OpenTelemetry Collector derives the metrics. It has no ChromaDB instrumentation, so vector search is covered by the app's own retrieve_documents span.
 
 ## Setting up OpenInference
 
@@ -22,17 +22,16 @@ tracer_provider = TracerProvider(
     config=trace_config,
 )
 tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
-    endpoint=f"{DT_ENDPOINT}/v1/traces",
-    headers={"Authorization": f"Api-Token {DT_API_TOKEN}"},
+    endpoint="http://localhost:4318/v1/traces",
 )))
 trace.set_tracer_provider(tracer_provider)
 LangChainInstrumentor().instrument(tracer_provider=tracer_provider, config=trace_config)
 
-TraceConfig and TracerProvider come from openinference.instrumentation, and LangChainInstrumentor from openinference.instrumentation.langchain. DT_ENDPOINT already ends in /api/v2/otlp, so add only /v1/traces to it. Install the packages by uncommenting the two openinference lines in requirements.txt.
+TraceConfig and TracerProvider come from openinference.instrumentation, and LangChainInstrumentor from openinference.instrumentation.langchain. The app sends its spans to the OpenTelemetry Collector at http://localhost:4318, not to Dynatrace, so it needs no access token. Start the Collector first, in its own terminal, with bash collector/run.sh. Install the packages by uncommenting the two openinference lines in requirements.txt.
 
 ## GenAI semantic conventions
 
-OpenInference has its own attribute names, such as llm.model_name. Dynatrace AI Observability reads the OpenTelemetry gen_ai.* attributes instead, so this app sets enable_genai_semconv=True, which writes the gen_ai.* attributes next to the OpenInference ones. The environment variable OPENINFERENCE_ENABLE_GENAI_SEMCONV=true does the same. The LangChain instrumentation does not record a response model, so the app adds it, and gen_ai.response.model shows which model answered.
+OpenInference has its own attribute names, such as llm.model_name. Dynatrace AI Observability reads the OpenTelemetry gen_ai.* attributes instead, so this app sets enable_genai_semconv=True, which writes the gen_ai.* attributes next to the OpenInference ones. The environment variable OPENINFERENCE_ENABLE_GENAI_SEMCONV=true does the same. The LangChain instrumentation does not record a response model, so the workshop's OpenTelemetry Collector copies gen_ai.request.model into gen_ai.response.model.
 
 ## Chain and retriever decorators
 
@@ -58,4 +57,4 @@ OpenLLMetry is an older open-source instrumentation project from Traceloop, inst
 
 ## Common mistakes
 
-Leaving out enable_genai_semconv, so spans arrive but AI Observability shows no model or token data. Forgetting to add /v1/traces to DT_ENDPOINT in the exporter. DT_ENDPOINT missing the /api/v2/otlp suffix. Using Bearer instead of Api-Token in the header. Placing the setup code before load_dotenv, so the environment values are empty. Forgetting to restart the app after editing, because auto-reload is disabled to avoid duplicate OpenTelemetry initialisation.
+Leaving out enable_genai_semconv, so spans arrive but AI Observability shows no model or token data. Starting the app without the Collector, or closing its terminal, so spans are lost. DT_ENDPOINT missing the /api/v2/otlp suffix. Using Bearer instead of Api-Token in the Collector's header. Placing the setup code before load_dotenv, so the environment values are empty. Forgetting to restart the app after editing, because auto-reload is disabled to avoid duplicate OpenTelemetry initialisation.
